@@ -152,7 +152,7 @@ jobs:
               if rejects != [expected_reject] or not expected_reject.is_file():
                   raise SystemExit(f"Unexpected patch rejects: {[str(p) for p in rejects]}")
               reject_text = expected_reject.read_text(encoding="utf-8")
-              if reject_text.count("@@") != 1 or "catalog_ui.document_generation" not in reject_text:
+              if sum(line.startswith("@@ ") for line in reject_text.splitlines()) != 1 or "catalog_ui.document_generation" not in reject_text:
                   raise SystemExit("The only rejected hunk was not the expected document-session reset.")
               target = Path("crates/iris/src/ui/events.rs")
               source = target.read_text(encoding="utf-8")
