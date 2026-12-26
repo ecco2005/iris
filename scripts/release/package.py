@@ -1523,6 +1523,19 @@ def main():
         executable, frameworks = stage_payload(payload, built, windows, args.version, updater=built_updater)
         thumbnails.stage(prepared, payload, windows)
         shutil.copytree(notices, packaged_notices)
+        if windows:
+            pdfium_dll = os.environ.get("IRIS_PDFIUM_DLL")
+            if not pdfium_dll or not Path(pdfium_dll).is_file():
+                raise RuntimeError("Verified PDFium runtime DLL missing; set IRIS_PDFIUM_DLL")
+            shutil.copy2(pdfium_dll, payload / "pdfium.dll")
+            pdfium_license = ROOT / "third_party/pdfium/LICENSE"
+            if not pdfium_license.is_file():
+                raise RuntimeError("PDFium license notice missing from third_party/pdfium/LICENSE")
+            shutil.copy2(pdfium_license, packaged_notices / "PDFium-LICENSE.txt")
+            pdfium_binary_license = ROOT / "third_party/pdfium-binaries/LICENSE"
+            if not pdfium_binary_license.is_file():
+                raise RuntimeError("PDFium binary distribution license notice missing")
+            shutil.copy2(pdfium_binary_license, packaged_notices / "PDFium-binaries-LICENSE.txt")
         (packaged_notices / "CORRESPONDING-SOURCE.txt").write_text(
             "Full third-party license notices, pinned upstream revisions (sources.lock.json), and\n"
             "build configuration are embedded in this compliance/ directory.\n"

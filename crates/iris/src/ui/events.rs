@@ -545,9 +545,19 @@ impl WindowShell {
         match plan.media_action {
             OpenMediaBatchAction::None => {}
             OpenMediaBatchAction::SinglePath(path) => {
-                self.start_local_open(&path, LocalOpenIntent::Select, opening, cx)
+                if crate::document::is_pdf_path(&path) || crate::document::is_presentation_path(&path) {
+                    self.open_document_path(&path, cx);
+                } else {
+                    self.start_local_open(&path, LocalOpenIntent::Select, opening, cx)
+                }
             }
-            OpenMediaBatchAction::MultiQueue(paths) => self.open_multi_queue(paths, cx),
+            OpenMediaBatchAction::MultiQueue(paths) => {
+                if paths.iter().any(|path| crate::document::is_pdf_path(path) || crate::document::is_presentation_path(path)) {
+                    self.show_toast("PDF 和 PPTX 请一次打开一个文件", cx);
+                } else {
+                    self.open_multi_queue(paths, cx)
+                }
+            },
         }
         let pending = self.media_load_pending();
         let subtitles = plan
@@ -789,6 +799,98 @@ impl WindowShell {
         }
     }
 
+    pub(in crate::ui) fn open_document_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if !path.is_file() {
+            self.show_toast("文档文件不存在或不可访问", cx);
+            return;
+        }
+        self.end_photo_peek(None, cx);
+        self.cancel_media_loads();
+        self.overlays.close_menus();
+        self.catalog_ui.slideshow.stop();
+        self.catalog_ui.slideshow_task.take();
+        if let Err(error) = self.app.stop_to_idle() {
+            self.show_toast(format!("停止当前播放失败，未打开文档：{error}"), cx);
+            return;
+        }
+        self.photos.clear_viewer();
+        self.audio_cover.clear();
+        self.video_preview.clear_hover();
+        self.sleep_preventer.set_active(false);
+        self.sync_native_photo(cx);
+        if crate::document::is_pdf_path(path) {
+            self.open_pdf_document(path, cx);
+        } else if crate::document::is_presentation_path(path) {
+            self.document.clear();
+            let path = path.to_owned();
+            let task = cx.background_executor().spawn(async move {
+                crate::document::launch_wps_presentation(&path)
+            });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    match result {
+                        Ok(()) => this.show_toast("已交给 WPS 演示播放", cx),
+                        Err(error) => this.show_toast(error, cx),
+                    }
+                    this.notify_ui(cx);
+                });
+            })
+            .detach();
+        }
+        self.notify_ui(cx);
+    }
+
+    fn open_pdf_document(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let (generation, path, page) = self.document.begin_pdf(path.to_owned());
+        self.notify_ui(cx);
+        let task = cx.background_executor().spawn(async move {
+            crate::document::render_pdf_page(&path, page)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok((count, image)) => {
+                        this.document.finish_page(generation, count, image);
+                    }
+                    Err(error) => {
+                        this.document.fail_page(generation, error.clone());
+                        this.show_toast(error, cx);
+                    }
+                }
+                this.notify_ui(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::ui) fn step_document_page(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some((generation, path, page)) = self.document.begin_page(delta) else {
+            return;
+        };
+        self.notify_ui(cx);
+        let task = cx.background_executor().spawn(async move {
+            crate::document::render_pdf_page(&path, page)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok((count, image)) => {
+                        this.document.finish_page(generation, count, image);
+                    }
+                    Err(error) => {
+                        this.document.fail_page(generation, error.clone());
+                        this.show_toast(error, cx);
+                    }
+                }
+                this.notify_ui(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn start_local_open(
         &mut self,
         path: &Path,
@@ -796,6 +898,7 @@ impl WindowShell {
         opening: Option<(LaunchDecode, Task<LocalOpen>)>,
         cx: &mut Context<Self>,
     ) {
+        self.document.clear();
         self.end_photo_peek(None, cx);
         let selecting = intent != LocalOpenIntent::PhotoFallback;
         let coalesce = selecting && self.playback().should_coalesce_photo_open(path);
@@ -911,6 +1014,7 @@ impl WindowShell {
     }
 
     fn open_multi_queue(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.document.clear();
         self.end_photo_peek(None, cx);
         if self.settings().privacy_mode && !paths.is_empty() {
             platform::clear_os_recent_documents();

@@ -69,6 +69,12 @@ pub const AUDIO_EXT: &[&str] = &[
 const SUBTITLE_EXT: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "sup", "idx", "lrc"];
 /// Read-only archive containers navigable as virtual folders (strictly permissive codecs).
 pub const ARCHIVE_EXT: &[&str] = &["zip", "cbz"];
+/// Local documents opened by the native document handlers rather than the media queue.
+pub const DOCUMENT_EXT: &[&str] = &["pdf", "pptx"];
+
+pub fn document_extensions() -> impl Iterator<Item = &'static str> {
+    DOCUMENT_EXT.iter().copied()
+}
 
 /// Canonical media extensions supported by Iris across video, photo, and audio,
 /// in deterministic category order (shared by OS file associations and packaging).

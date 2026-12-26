@@ -198,6 +198,7 @@ pub(in crate::ui) struct WindowShell {
     focus: FocusHandle,
     viewport: Viewport,
     photos: native_photo::NativePhotos,
+    pub(in crate::ui) document: crate::document::DocumentState,
     photo_transfer: photo_transfer::PhotoTransfer,
     catalog_ui: CatalogUiState,
     overlays: OverlayState,
@@ -921,6 +922,7 @@ impl WindowShell {
             focus,
             viewport: Viewport::new(video),
             photos,
+            document: crate::document::DocumentState::default(),
             photo_transfer: photo_transfer::PhotoTransfer::default(),
             catalog_ui,
             overlays: OverlayState::default(),
@@ -2063,6 +2065,7 @@ impl WindowShell {
         }
         self.catalog_ui.store_flush.take();
         self.photos.clear_viewer();
+        self.document.clear();
         self.photo_transfer.clear();
         self.video_preview.shutdown();
         self.timeline_curve.clear();
