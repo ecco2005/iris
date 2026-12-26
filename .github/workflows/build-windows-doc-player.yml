@@ -199,6 +199,20 @@ jobs:
           $text = $text.Replace($old, $new)
           [IO.File]::WriteAllText((Resolve-Path $path), $text, [Text.UTF8Encoding]::new($false))
 
+      - name: Enable Windows PDF and Storage WinRT APIs
+        shell: pwsh
+        run: |
+          $path = 'crates/iris/Cargo.toml'
+          $file = Resolve-Path $path
+          $text = [IO.File]::ReadAllText($file)
+          $old = 'features = ["Foundation", "Media",'
+          $new = 'features = ["Foundation", "Data_Pdf", "Storage_Streams", "Media",'
+          if (-not $text.Contains($new)) {
+            if (-not $text.Contains($old)) { throw 'Could not find the Windows crate feature list.' }
+            $text = $text.Replace($old, $new)
+            [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
+          }
+
       - name: Check patch formatting and project invariants
         shell: pwsh
         run: |
