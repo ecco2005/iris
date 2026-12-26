@@ -983,7 +983,7 @@ def check_file_association_extensions(
     )
     document_expected = (
         _rust_str_list(core_library, "DOCUMENT_EXT")
-        if re.search(r"(?m)^pub const DOCUMENT_EXT\\s*:", core_library)
+        if re.search(r"(?m)^pub const DOCUMENT_EXT\s*:", core_library)
         else []
     )
     windows_expected = media_expected + document_expected
