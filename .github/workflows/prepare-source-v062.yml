@@ -142,7 +142,7 @@ jobs:
           if (Test-Path 'crates/iris/src/document.rs') {
             Write-Host 'Native document-player source is already committed.'
           } else {
-            python -B -c "import base64,lzma,pathlib; b=''.join(pathlib.Path(f'iris-document-native-v0.0.62.patch.part-{i:02d}').read_text().strip() for i in range(6)); pathlib.Path('$env:RUNNER_TEMP/iris-document.patch').write_bytes(lzma.decompress(base64.b64decode(b)))"
+            python -B -c "import base64,lzma,os,pathlib; b=pathlib.Path('iris-document-native-v0.0.62.patch.xz.b64').read_text(encoding='ascii'); pathlib.Path(os.environ['RUNNER_TEMP'], 'iris-document.patch').write_bytes(lzma.decompress(base64.b64decode(b)))"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             git apply --check "$env:RUNNER_TEMP\iris-document.patch"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
