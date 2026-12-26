@@ -151,50 +151,6 @@ jobs:
             git apply "$env:RUNNER_TEMP\iris-document.patch"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-      - name: Route document opens before media decode
-        shell: pwsh
-        run: |
-          @'
-          from pathlib import Path
-          import re
-
-          events = Path('crates/iris/src/ui/events.rs')
-          source = events.read_text(encoding='utf-8')
-          old = '    ) {\n        self.end_photo_peek(None, cx);\n        let uri = MediaUri::archive(archive, entry);'
-          new = '    ) {\n        self.document.clear();\n        self.end_photo_peek(None, cx);\n        let uri = MediaUri::archive(archive, entry);'
-          if source.count(old) != 1:
-              raise SystemExit('Could not uniquely locate archive-entry open path.')
-          events.write_text(source.replace(old, new, 1), encoding='utf-8', newline='\n')
-
-          vfs = Path('crates/iris/src/ui/vfs_ctrl.rs')
-          source = vfs.read_text(encoding='utf-8')
-          pattern = r'(    fn open_remote_media\([\s\S]*?\n    \) \{\n)(        self\.cancel_media_loads\(\);)'
-          source, count = re.subn(pattern, r'\1        self.document.clear();\n\2', source, count=1)
-          if count != 1:
-              raise SystemExit('Could not uniquely locate remote-media open path.')
-          vfs.write_text(source, encoding='utf-8', newline='\n')
-
-          lifecycle = Path('crates/iris/src/ui/window_manager/lifecycle.rs')
-          source = lifecycle.read_text(encoding='utf-8')
-          old = '''        if let OpenMediaBatchAction::SinglePath(path) = &self.plan.media_action {
-            let (scope, request) = LaunchDecode::begin();
-            let task = LocalOpen::spawn(path.clone(), None, Some(request), executor);
-            self.opening = Some((scope, task));
-        }'''
-          new = '''        if let OpenMediaBatchAction::SinglePath(path) = &self.plan.media_action
-            && !crate::document::is_pdf_path(path)
-            && !crate::document::is_presentation_path(path)
-        {
-            let (scope, request) = LaunchDecode::begin();
-            let task = LocalOpen::spawn(path.clone(), None, Some(request), executor);
-            self.opening = Some((scope, task));
-        }'''
-          if source.count(old) != 1:
-              raise SystemExit('Could not uniquely locate launch-time media predecode.')
-          lifecycle.write_text(source.replace(old, new, 1), encoding='utf-8', newline='\n')
-          '@ | python -
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
       - name: Format and check project invariants
         shell: pwsh
         run: |
