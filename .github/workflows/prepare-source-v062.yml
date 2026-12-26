@@ -1,33 +1,239 @@
-name: Export upstream Iris source for document-player development
+name: Build Iris native PDF and WPS PPTX player
 
 on:
   push:
     branches:
       - build/iris-document-native-v0.0.62
+  pull_request:
+    branches: [main]
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: iris-document-native-v062-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  source:
+  windows-media:
+    uses: ./.github/workflows/media-sdk.yml
+    with:
+      target: windows-x86_64
+      runner: ubuntu-24.04
+
+  official-plugins:
     runs-on: ubuntu-24.04
     steps:
-      - name: Check out upstream Iris v0.0.62
+      - name: Check out the build branch
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: Alpenl/iris
-          ref: v0.0.62
           persist-credentials: false
-      - name: Archive source tree
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Build and verify official Wasm plugins
         shell: bash
         run: |
           set -euo pipefail
-          tar --exclude=.git -czf "$RUNNER_TEMP/iris-v0.0.62-source.tar.gz" .
-      - name: Upload source tree
+          python3 -B scripts/build-official-plugins.py --container --output "$RUNNER_TEMP/official-plugins"
+          python3 -B scripts/build-official-plugins.py --check --output "$RUNNER_TEMP/official-plugins"
+      - name: Upload verified official plugins
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Iris-upstream-v0.0.62-source
-          path: ${{ runner.temp }}/iris-v0.0.62-source.tar.gz
+          name: official-plugins-linux-amd64
+          path: |
+            ${{ runner.temp }}/official-plugins/index.json
+            ${{ runner.temp }}/official-plugins/*.irisplugin
           if-no-files-found: error
           compression-level: 0
-          retention-days: 2
+          retention-days: 7
+
+  build-windows:
+    needs: [windows-media, official-plugins]
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Check out the build branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default 1.100.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=1.100.0" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install checksum-pinned cargo-deny
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'cargo-deny-0.22.0-windows-x86_64.tar.gz'
+          $url = 'https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/cargo-deny-0.22.0-x86_64-pc-windows-msvc.tar.gz'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $expected = 'a85b270b4aa28633d2cb2be97fccd4518ccb783014914e99463e75468cb3183c'
+          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "cargo-deny checksum mismatch: $actual" }
+          $destination = Join-Path $env:RUNNER_TEMP 'cargo-deny'
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -C $destination -xzf $archive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Get-ChildItem -Path $destination -Filter 'cargo-deny.exe' -Recurse | Select-Object -First 1
+          if ($null -eq $exe) { throw 'Verified cargo-deny.exe was not found.' }
+          $exe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $exe.FullName --version
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          & scripts/release/install-inno.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Download verified Windows media SDK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: media-sdk-windows-x86_64
+          path: ${{ runner.temp }}
+      - name: Download verified official Wasm plugins
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: official-plugins-linux-amd64
+          path: ${{ runner.temp }}/verified-official-plugins
+      - name: Extract media SDK and determine package version
+        id: package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\media-sdk" | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -C $env:RUNNER_TEMP -xzf "$env:RUNNER_TEMP\media-sdk.tar.gz"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = python -B -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version'])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Download and verify PDFium x64 runtime
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'pdfium-win-x64.tgz'
+          $url = 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8230/pdfium-win-x64.tgz'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $expected = '87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa'
+          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "PDFium archive checksum mismatch: $actual" }
+          $destination = Join-Path $env:RUNNER_TEMP 'pdfium'
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -C $destination -xzf $archive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dll = Get-ChildItem -Path $destination -Filter 'pdfium.dll' -File -Recurse | Select-Object -First 1
+          if ($null -eq $dll) { throw 'Verified PDFium archive did not contain pdfium.dll.' }
+          $bytes = [IO.File]::ReadAllBytes($dll.FullName)
+          if ($bytes.Length -lt 512 -or $bytes[0] -ne 0x4d -or $bytes[1] -ne 0x5a) { throw 'PDFium DLL is not a valid PE image.' }
+          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw 'PDFium DLL is not Windows x64.' }
+          "IRIS_PDFIUM_DLL=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Apply native document-player patch when needed
+        shell: pwsh
+        run: |
+          if (Test-Path 'crates/iris/src/document.rs') {
+            Write-Host 'Native document-player source is already committed.'
+          } else {
+            python -B -c "import base64,lzma,pathlib; b=''.join(pathlib.Path(f'iris-document-native-v0.0.62.patch.part-{i:02d}').read_text().strip() for i in range(6)); pathlib.Path('$env:RUNNER_TEMP/iris-document.patch').write_bytes(lzma.decompress(base64.b64decode(b)))"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            git apply --check "$env:RUNNER_TEMP\iris-document.patch"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            git apply "$env:RUNNER_TEMP\iris-document.patch"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Format and check project invariants
+        shell: pwsh
+        run: |
+          cargo fmt --all
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B scripts/check-project.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Resolve PDFium dependencies and commit source lock
+        shell: pwsh
+        env:
+          IRIS_VERIFIED_OFFICIAL_PLUGINS: ${{ runner.temp }}\verified-official-plugins
+        run: |
+          $env:MPV_LIB_DIR = "$env:RUNNER_TEMP\media-sdk\prefix\lib"
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            cargo check -p iris
+          } else {
+            cargo check -p iris --locked
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -A
+            if (-not (git diff --cached --quiet)) {
+              git commit -m 'feat: add native PDFium and WPS document playback'
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              git push origin "HEAD:$env:GITHUB_REF_NAME"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
+          }
+      - name: Run workspace tests
+        shell: pwsh
+        env:
+          MPV_LIB_DIR: ${{ runner.temp }}\media-sdk\prefix\lib
+        run: |
+          cargo test --locked --workspace --future-incompat-report
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Reuse verified official plugins without rebuilding Wasm on Windows
+        shell: pwsh
+        run: |
+          $path = 'scripts/release/package.py'
+          $file = Resolve-Path $path
+          $text = [IO.File]::ReadAllText($file)
+          $old = 'verify_official_plugins(env, output)'
+          $new = 'verify_official_plugins(env, output, no_build=True)'
+          if (-not $text.Contains($new)) {
+            if (-not $text.Contains($old)) { throw 'Could not locate official plugin verification call.' }
+            $text = $text.Replace($old, $new)
+            [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
+          }
+      - name: Build, validate, and package Iris
+        shell: pwsh
+        env:
+          IRIS_PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+          IRIS_PACKAGE_MODE: local
+          IRIS_VERIFIED_OFFICIAL_PLUGINS: ${{ runner.temp }}\verified-official-plugins
+        run: |
+          $env:MPV_LIB_DIR = "$env:RUNNER_TEMP\media-sdk\prefix\lib"
+          python -B scripts/release/package.py --sdk "$env:RUNNER_TEMP\media-sdk" --output "$env:RUNNER_TEMP\iris-dist" --version "$env:IRIS_PACKAGE_VERSION" --mode local
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Upload Windows installer and portable package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Iris-Native-PDF-WPS-PPTX-Windows-${{ steps.package.outputs.version }}
+          path: |
+            ${{ runner.temp }}/iris-dist/Iris-${{ steps.package.outputs.version }}-windows-x86_64-setup.exe
+            ${{ runner.temp }}/iris-dist/Iris-${{ steps.package.outputs.version }}-windows-x86_64.zip
+            ${{ runner.temp }}/iris-dist/Iris-${{ steps.package.outputs.version }}-windows-x86_64.zip.build-manifest.json
+            ${{ runner.temp }}/iris-dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Iris-native-document-build-diagnostics
+          path: |
+            ${{ runner.temp }}/iris-dist/
+            ${{ runner.temp }}/media-sdk/
+            ${{ runner.temp }}/media-sdk.tar.gz
+            ${{ runner.temp }}/pdfium/
+          if-no-files-found: ignore
+          retention-days: 7
