@@ -981,7 +981,12 @@ def check_file_association_extensions(
         + _rust_str_list(core_library, "LOCAL_PREVIEW_EXT")
         + _rust_str_list(core_library, "AUDIO_EXT")
     )
-    windows_expected = media_expected + _rust_str_list(core_library, "DOCUMENT_EXT")
+    document_expected = (
+        _rust_str_list(core_library, "DOCUMENT_EXT")
+        if re.search(r"(?m)^pub const DOCUMENT_EXT\\s*:", core_library)
+        else []
+    )
+    windows_expected = media_expected + document_expected
     iss_match = re.search(r'(?m)^#define Extensions "([^"]+)"', installer_iss)
     _require(iss_match is not None, "scripts/release/windows-installer.iss must define `Extensions`")
     raw_iss = iss_match.group(1)

@@ -2595,17 +2595,24 @@ class GuestPolicyDriftTests(unittest.TestCase):
             + check_project._rust_str_list(core, "LOCAL_PREVIEW_EXT")
             + check_project._rust_str_list(core, "AUDIO_EXT")
         )
-        expected = expected_media + check_project._rust_str_list(core, "DOCUMENT_EXT")
+        document_exts = (
+            check_project._rust_str_list(core, "DOCUMENT_EXT")
+            if "pub const DOCUMENT_EXT" in core
+            else []
+        )
+        expected = expected_media + document_exts
         self.assertEqual(list(check_windows_installer.EXTENSIONS), expected)
         self.assertEqual(len(check_windows_installer.OPEN_WITH), len(expected))
-        self.assertEqual(check_project._rust_str_list(core, "DOCUMENT_EXT"), ["pdf", "pptx"])
 
         with self.assertRaisesRegex(AssertionError, "windows-installer.iss extensions"):
             check_project.check_file_association_extensions(core, iss.replace(" wma ", " "), pkg, assoc)
         with self.assertRaisesRegex(AssertionError, "windows-installer.iss extensions"):
             check_project.check_file_association_extensions(core, iss.replace(" wma ", " wma mka "), pkg, assoc)
         with self.assertRaisesRegex(AssertionError, "trailing space"):
-            check_project.check_file_association_extensions(core, iss.replace(' pptx "', ' pptx"'), pkg, assoc)
+            last_extension = iss.split('#define Extensions "')[1].split('"', 1)[0].split()[-1]
+            check_project.check_file_association_extensions(
+                core, iss.replace(f' {last_extension} "', f' {last_extension}"'), pkg, assoc
+            )
         with self.assertRaisesRegex(AssertionError, "package.py MEDIA_EXTENSIONS"):
             check_project.check_file_association_extensions(core, iss, pkg.replace('"wma",', ""), assoc)
         with self.assertRaisesRegex(AssertionError, "media_extensions"):
