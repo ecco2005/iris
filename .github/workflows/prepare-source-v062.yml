@@ -171,17 +171,7 @@ jobs:
             @('if page_index > u16::MAX as usize {', 'if page_index > i32::MAX as usize {'),
             @('let page_count = document.pages().len();', 'let page_count_raw = document.pages().len();'),
             @('if page_count == 0 {', 'if page_count_raw <= 0 {'),
-            @('''        return Err("PDF 文件没有页面".into());
-          }
-          let page = document
-              .pages()
-              .get(page_index as u16)''', '''        return Err("PDF 文件没有页面".into());
-          }
-          let page_count = usize::try_from(page_count_raw)
-              .map_err(|_| "PDF 页面数量无效")?;
-          let page = document
-              .pages()
-              .get(page_index as i32)''')
+            @('.get(page_index as u16)', '.get(page_index as i32)')
           )
           foreach ($pair in $pairs) {
             if ($text.Contains($pair[0])) {
@@ -189,6 +179,13 @@ jobs:
             } elseif (-not $text.Contains($pair[1])) {
               throw "Could not apply PDFium API compatibility edit: $($pair[0])"
             }
+          }
+          $old = '        return Err("PDF 文件没有页面".into());' + "`n" + '    }' + "`n" + '    let page = document'
+          $new = '        return Err("PDF 文件没有页面".into());' + "`n" + '    }' + "`n" + '    let page_count = usize::try_from(page_count_raw).map_err(|_| "PDF 页面数量无效")?;' + "`n" + '    let page = document'
+          if ($text.Contains($old)) {
+            $text = $text.Replace($old, $new)
+          } elseif (-not $text.Contains('let page_count = usize::try_from(page_count_raw)')) {
+            throw 'Could not convert PDFium page count into usize.'
           }
           [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
 
