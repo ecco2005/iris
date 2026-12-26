@@ -2605,7 +2605,7 @@ class GuestPolicyDriftTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "windows-installer.iss extensions"):
             check_project.check_file_association_extensions(core, iss.replace(" wma ", " wma mka "), pkg, assoc)
         with self.assertRaisesRegex(AssertionError, "trailing space"):
-            check_project.check_file_association_extensions(core, iss.replace(' wma "', ' wma"'), pkg, assoc)
+            check_project.check_file_association_extensions(core, iss.replace(' pptx "', ' pptx"'), pkg, assoc)
         with self.assertRaisesRegex(AssertionError, "package.py MEDIA_EXTENSIONS"):
             check_project.check_file_association_extensions(core, iss, pkg.replace('"wma",', ""), assoc)
         with self.assertRaisesRegex(AssertionError, "media_extensions"):
