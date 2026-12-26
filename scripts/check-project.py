@@ -1017,7 +1017,7 @@ def check_file_association_extensions(
     _require(
         "media_extensions()" in assoc_prod
         and (not document_expected or "document_extensions()" in assoc_prod),
-        "crates/iris/src/platform/file_associations.rs must iterate media extensions and, when defined, document extensions",
+        "crates/iris/src/platform/file_associations.rs must iterate `media_extensions()` and, when DOCUMENT_EXT exists, `document_extensions()`",
     )
 
 
