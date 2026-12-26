@@ -71,6 +71,8 @@ jobs:
         run: |
           rustup toolchain install 1.100.0 --profile minimal --no-self-update --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup component add rustfmt --toolchain 1.100.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup default 1.100.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "RUSTUP_TOOLCHAIN=1.100.0" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
