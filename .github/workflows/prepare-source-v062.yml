@@ -151,17 +151,6 @@ jobs:
             git apply "$env:RUNNER_TEMP\iris-document.patch"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-      - name: Format and check project invariants
-        shell: pwsh
-        run: |
-          cargo fmt --all
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo fmt --all -- --check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -B scripts/check-project.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git diff --check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Resolve PDFium dependencies and commit source lock
         shell: pwsh
         env:
@@ -185,6 +174,17 @@ jobs:
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
             }
           }
+      - name: Format and check project invariants
+        shell: pwsh
+        run: |
+          cargo fmt --all
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B scripts/check-project.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Run workspace tests
         shell: pwsh
         env:

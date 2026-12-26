@@ -2589,14 +2589,16 @@ class GuestPolicyDriftTests(unittest.TestCase):
         assoc = self.read("crates/iris/src/platform/file_associations.rs")
         check_project.check_file_association_extensions(core, iss, pkg, assoc)
 
-        expected = (
+        expected_media = (
             check_project._rust_str_list(core, "VIDEO_EXT")
             + check_project._rust_str_list(core, "PHOTO_EXT")
             + check_project._rust_str_list(core, "LOCAL_PREVIEW_EXT")
             + check_project._rust_str_list(core, "AUDIO_EXT")
         )
+        expected = expected_media + check_project._rust_str_list(core, "DOCUMENT_EXT")
         self.assertEqual(list(check_windows_installer.EXTENSIONS), expected)
         self.assertEqual(len(check_windows_installer.OPEN_WITH), len(expected))
+        self.assertEqual(check_project._rust_str_list(core, "DOCUMENT_EXT"), ["pdf", "pptx"])
 
         with self.assertRaisesRegex(AssertionError, "windows-installer.iss extensions"):
             check_project.check_file_association_extensions(core, iss.replace(" wma ", " "), pkg, assoc)
