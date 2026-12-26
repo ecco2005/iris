@@ -134,7 +134,47 @@ jobs:
         run: |
           set -euo pipefail
           python -c "import pathlib; pathlib.Path('iris-document-player.patch.xz').write_bytes(b''.join(pathlib.Path(f'iris-document-player.patch.part-{i:02d}').read_bytes() for i in range(6)))"
-          python -c "import lzma,pathlib,subprocess; subprocess.run(['patch','--batch','--forward','--fuzz=2','-p2'], input=lzma.decompress(pathlib.Path('iris-document-player.patch.xz').read_bytes()), check=True)"
+          python - <<'PY'
+          import lzma
+          from pathlib import Path
+          import subprocess
+
+          patch_bytes = Path("iris-document-player.patch.xz").read_bytes()
+          result = subprocess.run(
+              ["patch", "--batch", "--forward", "--fuzz=2", "-p2"],
+              input=lzma.decompress(patch_bytes),
+              check=False,
+          )
+
+          rejects = list(Path(".").rglob("*.rej"))
+          expected_reject = Path("crates/iris/src/ui/events.rs.rej")
+          if result.returncode != 0:
+              if rejects != [expected_reject] or not expected_reject.is_file():
+                  raise SystemExit(f"Unexpected patch rejects: {[str(p) for p in rejects]}")
+              reject_text = expected_reject.read_text(encoding="utf-8")
+              if reject_text.count("@@") != 1 or "catalog_ui.document_generation" not in reject_text:
+                  raise SystemExit("The only rejected hunk was not the expected document-session reset.")
+              target = Path("crates/iris/src/ui/events.rs")
+              source = target.read_text(encoding="utf-8")
+              marker = "            self.photos.clear_viewer();\\n            self.audio_cover.clear();"
+              insertion = (
+                  "            self.photos.clear_viewer();\\n"
+                  "            self.catalog_ui.document_generation =\\n"
+                  "                self.catalog_ui.document_generation.wrapping_add(1);\\n"
+                  "            self.catalog_ui.document_session = None;\\n"
+                  "            self.catalog_ui.pending_document_session = None;\\n"
+                  "            self.catalog_ui.presentation_autoplay_pending = false;\\n"
+                  "            self.audio_cover.clear();"
+              )
+              if source.count(marker) != 1:
+                  raise SystemExit("Could not uniquely locate media-stop cleanup block in events.rs.")
+              target.write_text(source.replace(marker, insertion, 1), encoding="utf-8", newline="\\n")
+              expected_reject.unlink()
+
+          remaining = list(Path(".").rglob("*.rej"))
+          if remaining:
+              raise SystemExit(f"Unresolved patch rejects remain: {[str(p) for p in remaining]}")
+          PY
 
       - name: Reuse verified Linux plugin packages without rebuilding Wasm on Windows
         shell: pwsh
