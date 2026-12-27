@@ -492,6 +492,9 @@ pub fn prepare_archive(
                 },
             })
         }
+        Kind::Document => anyhow::bail!(
+            "WPS documents inside archives are not supported; extract the file first."
+        ),
     }
 }
 
@@ -500,6 +503,9 @@ fn prepare_target(
     target: Option<PathBuf>,
     kind: Option<Kind>,
 ) -> Result<Prepared> {
+    if kind == Some(Kind::Document) {
+        anyhow::bail!("PDF/PPT/PPTX must be opened with WPS, not the media player.");
+    }
     let photo = match target.as_deref() {
         Some(path) if kind == Some(Kind::Photo) => match photo::probe_for_open(path) {
             Ok(photo) => Some(photo),
