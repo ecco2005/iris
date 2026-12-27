@@ -373,6 +373,7 @@ pub(in crate::ui) fn build_viewport_key_context_with_sidebar_modes(
                 Some(Kind::Photo) => "image",
                 Some(Kind::Video) => "video",
                 Some(Kind::Audio) => "audio",
+                Some(Kind::Document) => "document",
                 None => "none",
             },
         );
