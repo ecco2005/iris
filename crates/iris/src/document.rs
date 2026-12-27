@@ -49,7 +49,7 @@ impl DocumentState {
             return None;
         }
         let target = pdf.page_index.checked_add_signed(delta)?;
-        if target >= pdf.page_count || target > u16::MAX as usize {
+        if target >= pdf.page_count || target > i32::MAX as usize {
             return None;
         }
         self.generation = self.generation.wrapping_add(1);
@@ -265,6 +265,25 @@ mod tests {
         assert_ne!(old_generation, new_generation);
         assert!(!state.fail_page(old_generation, "stale".into()));
         assert!(state.pdf.as_ref().is_some_and(|pdf| pdf.path.ends_with("new.pdf")));
+    }
+
+    #[test]
+    fn pdf_navigation_supports_pdfium_i32_page_indices() {
+        let mut state = DocumentState::default();
+        let (generation, _, _) = state.begin_pdf(PathBuf::from("large.pdf"));
+        let image = Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(1, 1),
+        )]));
+        assert!(state.finish_page(generation, i32::MAX as usize, image));
+
+        let pdf = state.pdf.as_mut().expect("PDF state");
+        pdf.page_index = u16::MAX as usize;
+        pdf.requested_page = pdf.page_index;
+
+        let (_, _, next_page) = state
+            .begin_page(1)
+            .expect("PDFium page indexes above u16::MAX remain navigable");
+        assert_eq!(next_page, u16::MAX as usize + 1);
     }
 
     #[test]
