@@ -1089,19 +1089,11 @@ impl WindowShell {
     }
 
     pub(super) fn next_photo(&mut self, _: &NextPhoto, _: &mut Window, cx: &mut Context<Self>) {
-        if self.document.has_pdf() {
-            self.step_document_page(1, cx);
-        } else {
-            self.step_photo(1, cx);
-        }
+        self.step_photo(1, cx);
     }
 
     pub(super) fn prev_photo(&mut self, _: &PreviousPhoto, _: &mut Window, cx: &mut Context<Self>) {
-        if self.document.has_pdf() {
-            self.step_document_page(-1, cx);
-        } else {
-            self.step_photo(-1, cx);
-        }
+        self.step_photo(-1, cx);
     }
 
     pub(super) fn toggle_filmstrip(
