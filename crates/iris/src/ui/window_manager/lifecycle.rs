@@ -477,6 +477,13 @@ impl LaunchPaths {
 
     pub(in crate::ui) fn start(&mut self, executor: &BackgroundExecutor) {
         if let OpenMediaBatchAction::SinglePath(path) = &self.plan.media_action {
+            // Documents have dedicated PDFium/WPS handlers in WindowShell. Do not
+            // preflight them through the audio/video/photo player during window launch.
+            if crate::document::is_pdf_path(path)
+                || crate::document::is_presentation_path(path)
+            {
+                return;
+            }
             let (scope, request) = LaunchDecode::begin();
             let task = LocalOpen::spawn(path.clone(), None, Some(request), executor);
             self.opening = Some((scope, task));
