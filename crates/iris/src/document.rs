@@ -1,117 +1,65 @@
-//! Native document presentation support for Windows.
+//! Windows document playback delegated to the installed WPS Office suite.
 //!
-//! PDF pages are rendered on demand into memory and handed directly to GPUI;
-//! no page images are exported to disk. PPTX files are opened by the installed
-//! WPS Presentation application through its COM automation interface.
+//! PDF files are launched through KSO Launcher and monitored until their WPS PDF
+//! window closes. PPT/PPTX files use WPS Presentation COM automation and remain
+//! active until the slideshow window closes. The UI uses the generation token to
+//! ignore stale completion callbacks when the user skips to another queue item.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
-use gpui::RenderImage;
 
 #[derive(Default)]
 pub(crate) struct DocumentState {
-    pub(crate) pdf: Option<PdfViewer>,
+    path: Option<PathBuf>,
     generation: u64,
 }
 
-#[derive(Default)]
-pub(crate) struct PdfViewer {
-    pub(crate) path: PathBuf,
-    pub(crate) page_index: usize,
-    pub(crate) page_count: usize,
-    pub(crate) requested_page: usize,
-    pub(crate) image: Option<Arc<RenderImage>>,
-    pub(crate) loading: bool,
-    pub(crate) error: Option<String>,
+impl DocumentState {
+    pub(crate) fn start(&mut self, path: PathBuf) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.path = Some(path);
+        self.generation
+    }
+
+    pub(crate) fn finish(&mut self, generation: u64) -> bool {
+        if generation != self.generation || self.path.is_none() {
+            return false;
+        }
+        self.path = None;
+        true
+    }
+
+    pub(crate) fn clear(&mut self) -> Option<PathBuf> {
+        self.generation = self.generation.wrapping_add(1);
+        self.path.take()
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.path.is_some()
+    }
+
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(crate) fn label(&self) -> Option<String> {
+        self.path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map(|name| format!("正在由 WPS 播放：{}", name.to_string_lossy()))
+    }
 }
 
-impl DocumentState {
-    pub(crate) fn clear(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        self.pdf = None;
-    }
-
-    pub(crate) fn begin_pdf(&mut self, path: PathBuf) -> (u64, PathBuf, usize) {
-        self.generation = self.generation.wrapping_add(1);
-        let generation = self.generation;
-        self.pdf = Some(PdfViewer {
-            path: path.clone(),
-            loading: true,
-            ..PdfViewer::default()
-        });
-        (generation, path, 0)
-    }
-
-    pub(crate) fn begin_page(&mut self, delta: isize) -> Option<(u64, PathBuf, usize)> {
-        let pdf = self.pdf.as_mut()?;
-        if pdf.loading || pdf.page_count == 0 {
-            return None;
-        }
-        let target = pdf.page_index.checked_add_signed(delta)?;
-        if target >= pdf.page_count || target > i32::MAX as usize {
-            return None;
-        }
-        self.generation = self.generation.wrapping_add(1);
-        pdf.requested_page = target;
-        pdf.loading = true;
-        pdf.error = None;
-        Some((self.generation, pdf.path.clone(), target))
-    }
-
-    pub(crate) fn finish_page(
-        &mut self,
-        generation: u64,
-        page_count: usize,
-        image: Arc<RenderImage>,
-    ) -> bool {
-        if generation != self.generation {
-            return false;
-        }
-        let Some(pdf) = self.pdf.as_mut() else {
-            return false;
-        };
-        pdf.page_count = page_count;
-        pdf.page_index = pdf.requested_page;
-        pdf.image = Some(image);
-        pdf.loading = false;
-        pdf.error = None;
-        true
-    }
-
-    pub(crate) fn fail_page(&mut self, generation: u64, error: String) -> bool {
-        if generation != self.generation {
-            return false;
-        }
-        let Some(pdf) = self.pdf.as_mut() else {
-            return false;
-        };
-        pdf.loading = false;
-        pdf.error = Some(error);
-        true
-    }
-
-    pub(crate) fn page_label(&self) -> Option<String> {
-        let pdf = self.pdf.as_ref()?;
-        if pdf.page_count == 0 {
-            return Some(if pdf.loading {
-                "正在打开 PDF…".to_owned()
-            } else if pdf.error.is_some() {
-                "PDF 加载失败".to_owned()
-            } else {
-                "PDF 无可显示页面".to_owned()
-            });
-        }
-        Some(format!(
-            "第 {} / {} 页    ← → 翻页",
-            pdf.page_index + 1,
-            pdf.page_count
-        ))
-    }
-
-    pub(crate) fn has_pdf(&self) -> bool {
-        self.pdf.is_some()
-    }
+pub(crate) fn is_document_path(path: &Path) -> bool {
+    cfg!(target_os = "windows")
+        && path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("pdf")
+                || ext.eq_ignore_ascii_case("ppt")
+                || ext.eq_ignore_ascii_case("pptx")
+        })
 }
 
 pub(crate) fn is_pdf_path(path: &Path) -> bool {
@@ -121,102 +69,27 @@ pub(crate) fn is_pdf_path(path: &Path) -> bool {
 
 pub(crate) fn is_presentation_path(path: &Path) -> bool {
     cfg!(target_os = "windows")
-        && path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pptx"))
+        && path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("ppt") || ext.eq_ignore_ascii_case("pptx")
+        })
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn render_pdf_page(
-    path: &Path,
-    page_index: usize,
-) -> Result<(usize, Arc<RenderImage>), String> {
-    use pdfium_render::prelude::{PdfRenderConfig, Pdfium};
-
-    if page_index > i32::MAX as usize {
-        return Err("PDF 页码超出 PDFium 支持范围".into());
-    }
-    let metadata = std::fs::metadata(path).map_err(|error| format!("无法读取 PDF 文件：{error}"))?;
-    if !metadata.is_file() {
-        return Err("所选 PDF 不是普通文件".into());
-    }
-    if metadata.len() > 1024 * 1024 * 1024 {
-        return Err("PDF 文件超过 1 GB，已拒绝打开以避免耗尽内存".into());
-    }
-
-    let executable = std::env::current_exe()
-        .map_err(|error| format!("无法定位 Iris 程序目录：{error}"))?;
-    let directory = executable.parent().unwrap_or_else(|| Path::new("."));
-    // CI and development builds may keep the verified PDFium DLL outside the
-    // executable directory. Installed packages ship it beside iris.exe, so
-    // retain that location as the fallback for normal end-user launches.
-    let library = std::env::var_os("IRIS_PDFIUM_DLL")
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| Pdfium::pdfium_platform_library_name_at_path(directory));
-    let bindings = Pdfium::bind_to_library(&library)
-        .map_err(|error| format!("无法加载 PDFium 引擎（{}）：{error:?}", library.display()))?;
-    let pdfium = Pdfium::new(bindings);
-    let document = pdfium
-        .load_pdf_from_file(path, None)
-        .map_err(|error| format!("PDF 打开失败：{error:?}"))?;
-    let page_count_raw = document.pages().len();
-    if page_count_raw <= 0 {
-        return Err("PDF 文件没有页面".into());
-    }
-    let page_count = usize::try_from(page_count_raw).map_err(|_| "PDF 页面数量无效")?;
-    let page = document
-        .pages()
-        .get(page_index as i32)
-        .map_err(|error| format!("无法读取 PDF 第 {} 页：{error:?}", page_index + 1))?;
-    let bitmap = page
-        .render_with_config(
-            &PdfRenderConfig::new()
-                .set_target_width(1920)
-                .set_maximum_height(3000),
-        )
-        .map_err(|error| format!("PDF 页面渲染失败：{error:?}"))?
-        .as_image()
-        .map_err(|error| format!("PDF 页面图像生成失败：{error:?}"))?
-        .into_rgba8();
-    let image = Arc::new(RenderImage::new([image::Frame::new(bitmap)]));
-    Ok((page_count, image))
-}
-
-#[cfg(not(target_os = "windows"))]
-pub(crate) fn render_pdf_page(
-    _path: &Path,
-    _page_index: usize,
-) -> Result<(usize, Arc<RenderImage>), String> {
-    Err("当前平台尚未集成 PDFium".into())
-}
-
-#[cfg(target_os = "windows")]
-pub(crate) fn launch_wps_presentation(path: &Path) -> Result<(), String> {
+pub(crate) fn play_with_wps_until_closed(path: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
-    // The path is passed only as an environment value, never interpolated into
-    // PowerShell source. Do not set Application.Visible: WPS exposes it as read-only.
-    const SCRIPT: &str = r#"
-$ErrorActionPreference = 'Stop'
-$path = [Environment]::GetEnvironmentVariable('IRIS_WPS_PRESENTATION')
-if ([string]::IsNullOrWhiteSpace($path) -or -not [IO.File]::Exists($path)) {
-    throw 'Presentation file does not exist.'
-}
-$app = $null
-try {
-    try { $app = New-Object -ComObject 'KWPP.Application' -ErrorAction Stop }
-    catch { $app = New-Object -ComObject 'WPP.Application' -ErrorAction Stop }
-    $presentation = $app.Presentations.Open($path, -1, 0, -1)
-    $showWindow = $presentation.SlideShowSettings.Run()
-    try { $showWindow.Activate() } catch { }
-    try { $app.Activate() } catch { }
-    exit 0
-}
-catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
-    exit 1
-}
-"#;
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    let script = if extension.eq_ignore_ascii_case("pdf") {
+        PDF_SCRIPT
+    } else if extension.eq_ignore_ascii_case("ppt") || extension.eq_ignore_ascii_case("pptx") {
+        PRESENTATION_SCRIPT
+    } else {
+        return Err("不支持的文档格式".into());
+    };
 
     let output = Command::new("powershell.exe")
         .args([
@@ -229,75 +102,165 @@ catch {
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            SCRIPT,
+            script,
         ])
-        .env("IRIS_WPS_PRESENTATION", path)
+        // The file path is passed as an environment value, never interpolated
+        // into PowerShell source or command-line script text.
+        .env("IRIS_WPS_DOCUMENT", path)
         .creation_flags(0x0800_0000)
         .output()
         .map_err(|error| format!("无法启动 Windows PowerShell：{error}"))?;
+
     if output.status.success() {
         Ok(())
     } else {
         let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         Err(if detail.is_empty() {
-            "WPS 无法打开此演示文稿。请确认 64 位 WPS Office 已正确安装。".into()
+            "WPS 无法打开此文档。请确认 64 位 WPS Office 已正确安装。".into()
         } else {
-            format!("WPS 演示启动失败：{}", detail.chars().take(600).collect::<String>())
+            format!("WPS 文档播放失败：{}", detail.chars().take(600).collect::<String>())
         })
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn launch_wps_presentation(_path: &Path) -> Result<(), String> {
-    Err("当前平台不支持 WPS 演示自动化".into())
+pub(crate) fn play_with_wps_until_closed(_path: &Path) -> Result<(), String> {
+    Err("当前平台不支持 WPS 文档播放".into())
 }
+
+#[cfg(target_os = "windows")]
+const PDF_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$path = [Environment]::GetEnvironmentVariable('IRIS_WPS_DOCUMENT')
+if ([string]::IsNullOrWhiteSpace($path) -or -not [IO.File]::Exists($path)) {
+    throw 'The PDF file does not exist.'
+}
+
+$roots = @()
+if ($env:ProgramFiles) { $roots += (Join-Path $env:ProgramFiles 'Kingsoft\WPS Office') }
+if ($env:ProgramFilesX86) { $roots += (Join-Path $env:ProgramFilesX86 'Kingsoft\WPS Office') }
+if ($env:LOCALAPPDATA) { $roots += (Join-Path $env:LOCALAPPDATA 'Kingsoft\WPS Office') }
+
+$launcher = $null
+foreach ($root in $roots) {
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+    $direct = @(
+        (Join-Path $root 'ksolaunch.exe'),
+        (Join-Path $root 'office6\ksolaunch.exe')
+    )
+    $launcher = $direct | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if ($launcher) { break }
+    $launcher = Get-ChildItem -LiteralPath $root -Filter 'ksolaunch.exe' -File -Recurse -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty FullName
+    if ($launcher) { break }
+}
+if (-not $launcher) {
+    throw 'Could not find KSO Launcher (ksolaunch.exe) in the installed WPS Office folders.'
+}
+
+$base = [IO.Path]::GetFileName($path)
+$arguments = '"' + $path.Replace('"', '""') + '"'
+$start = New-Object System.Diagnostics.ProcessStartInfo
+$start.FileName = $launcher
+$start.Arguments = $arguments
+$start.UseShellExecute = $false
+$null = [System.Diagnostics.Process]::Start($start)
+
+# KSO Launcher may hand the file to an existing WPS PDF process and exit
+# immediately. Find the actual visible window for this document, not the
+# transient launcher process, and wait for that window to disappear.
+$deadline = [DateTime]::UtcNow.AddSeconds(90)
+$windowProcess = $null
+while ([DateTime]::UtcNow -lt $deadline) {
+    $windowProcess = Get-Process -ErrorAction SilentlyContinue |
+        Where-Object {
+            try {
+                $_.Refresh()
+                $_.MainWindowHandle -ne 0 -and
+                $_.MainWindowTitle.IndexOf($base, [StringComparison]::OrdinalIgnoreCase) -ge 0
+            } catch { $false }
+        } |
+        Select-Object -First 1
+    if ($windowProcess) { break }
+    Start-Sleep -Milliseconds 350
+}
+if (-not $windowProcess) {
+    throw 'WPS PDF was started, but its document window could not be detected. Check the WPS PDF installation and file association.'
+}
+
+$windowProcessId = $windowProcess.Id
+while ($true) {
+    $current = Get-Process -Id $windowProcessId -ErrorAction SilentlyContinue
+    if (-not $current) { break }
+    $current.Refresh()
+    if ($current.MainWindowHandle -eq 0 -or
+        $current.MainWindowTitle.IndexOf($base, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+        break
+    }
+    Start-Sleep -Milliseconds 350
+}
+"#;
+
+#[cfg(target_os = "windows")]
+const PRESENTATION_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$path = [Environment]::GetEnvironmentVariable('IRIS_WPS_DOCUMENT')
+if ([string]::IsNullOrWhiteSpace($path) -or -not [IO.File]::Exists($path)) {
+    throw 'The presentation file does not exist.'
+}
+$app = $null
+$presentation = $null
+try {
+    try { $app = New-Object -ComObject 'KWPP.Application' -ErrorAction Stop }
+    catch { $app = New-Object -ComObject 'WPP.Application' -ErrorAction Stop }
+
+    $presentation = $app.Presentations.Open($path, -1, 0, -1)
+    $null = $presentation.SlideShowSettings.Run()
+
+    # Do not return to Iris merely because COM successfully launched WPS.
+    # The queue advances only after this specific slideshow window is closed.
+    while ($true) {
+        try {
+            $showWindow = $presentation.SlideShowWindow
+            if ($null -eq $showWindow) { break }
+            $state = $showWindow.View.State
+            if ($state -eq 3) { break } # ppSlideShowDone
+        } catch {
+            break
+        }
+        Start-Sleep -Milliseconds 350
+    }
+    try { $presentation.Close() } catch { }
+    exit 0
+}
+catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    try { if ($presentation) { $presentation.Close() } } catch { }
+    exit 1
+}
+"#;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn stale_pdf_render_cannot_replace_a_new_document() {
+    fn document_state_ignores_stale_wps_completion() {
         let mut state = DocumentState::default();
-        let (old_generation, _, _) = state.begin_pdf(PathBuf::from("old.pdf"));
-        state.clear();
-        let (new_generation, _, _) = state.begin_pdf(PathBuf::from("new.pdf"));
-        assert_ne!(old_generation, new_generation);
-        assert!(!state.fail_page(old_generation, "stale".into()));
-        assert!(state.pdf.as_ref().is_some_and(|pdf| pdf.path.ends_with("new.pdf")));
+        let first = state.start(PathBuf::from("first.pdf"));
+        let second = state.start(PathBuf::from("second.pptx"));
+        assert_ne!(first, second);
+        assert!(!state.finish(first));
+        assert_eq!(state.path(), Some(Path::new("second.pptx")));
+        assert!(state.finish(second));
+        assert!(!state.is_active());
     }
 
     #[test]
-    fn pdf_navigation_supports_pdfium_i32_page_indices() {
-        let mut state = DocumentState::default();
-        let (generation, _, _) = state.begin_pdf(PathBuf::from("large.pdf"));
-        let image = Arc::new(RenderImage::new([image::Frame::new(
-            image::RgbaImage::new(1, 1),
-        )]));
-        assert!(state.finish_page(generation, i32::MAX as usize, image));
-
-        let pdf = state.pdf.as_mut().expect("PDF state");
-        pdf.page_index = u16::MAX as usize;
-        pdf.requested_page = pdf.page_index;
-
-        let (_, _, next_page) = state
-            .begin_page(1)
-            .expect("PDFium page indexes above u16::MAX remain navigable");
-        assert_eq!(next_page, u16::MAX as usize + 1);
-    }
-
-    #[test]
-    fn pdf_pages_are_bounded_and_only_one_request_is_active() {
-        let mut state = DocumentState::default();
-        let (generation, _, page) = state.begin_pdf(PathBuf::from("test.pdf"));
-        assert_eq!(page, 0);
-        assert!(state.begin_page(1).is_none());
-        assert!(state.finish_page(generation, 2, Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::new(1, 1))]))));
-        let (next_generation, _, next_page) = state.begin_page(1).expect("next page");
-        assert_eq!(next_page, 1);
-        assert!(state.begin_page(1).is_none());
-        assert!(state.finish_page(next_generation, 2, Arc::new(RenderImage::new([image::Frame::new(image::RgbaImage::new(1, 1))]))));
-        assert!(state.begin_page(1).is_none());
-        assert!(state.begin_page(-1).is_some());
+    fn document_extensions_include_pdf_and_both_presentation_formats() {
+        assert!(is_pdf_path(Path::new("file.PDF")) || !cfg!(target_os = "windows"));
+        assert!(is_presentation_path(Path::new("file.PPT")));
+        assert!(is_presentation_path(Path::new("file.PPTX")));
+        assert!(is_document_path(Path::new("file.PDF")) || !cfg!(target_os = "windows"));
     }
 }
