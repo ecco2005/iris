@@ -20,6 +20,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use iris_core::catalog::SidebarMode;
 use iris_core::keymap::Keymap;
 use iris_core::locale::{AppLocale, UiLocale};
+use iris_core::media_uri::MediaUri;
 use iris_core::player::{Command, Session, SessionUpdate};
 use iris_core::safe_mode::{LaunchMode, SafeModeReason};
 use iris_core::settings::{OnEof, Settings};
@@ -88,6 +89,8 @@ pub struct AppModel<S = Session> {
         iris_core::media_uri::MediaUri,
         Option<crate::QueueReplay>,
     )>,
+    /// Current external WPS document, used as the active URI while MPV is idle.
+    external_document_uri: Option<MediaUri>,
     privacy_epoch: u64,
     photo_edits: photo_edits::PhotoEdits,
 }
@@ -248,6 +251,7 @@ impl<S: SessionPort> AppModel<S> {
             queue_pause_after_each: false,
             secondary_sub_titlebar_clearance: 0,
             opening_native_queue: None,
+            external_document_uri: None,
             privacy_epoch: 0,
             photo_edits: Default::default(),
         }

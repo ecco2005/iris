@@ -13,6 +13,8 @@ pub enum Kind {
     Video,
     Photo,
     Audio,
+    /// Local office/PDF documents opened by the external document application.
+    Document,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -69,6 +71,12 @@ pub const AUDIO_EXT: &[&str] = &[
 const SUBTITLE_EXT: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "sup", "idx", "lrc"];
 /// Read-only archive containers navigable as virtual folders (strictly permissive codecs).
 pub const ARCHIVE_EXT: &[&str] = &["zip", "cbz"];
+/// Local office/PDF documents opened by WPS; they are valid queue and catalog entries.
+pub const DOCUMENT_EXT: &[&str] = &["pdf", "ppt", "pptx"];
+
+pub fn document_extensions() -> impl Iterator<Item = &'static str> {
+    DOCUMENT_EXT.iter().copied()
+}
 
 /// Canonical media extensions supported by Iris across video, photo, and audio,
 /// in deterministic category order (shared by OS file associations and packaging).
@@ -103,6 +111,7 @@ fn kind_of_ext_bytes(ext: &[u8]) -> Option<Kind> {
         }
         b"mp3" | b"flac" | b"wav" | b"m4a" | b"aac" | b"ogg" | b"opus" | b"alac" | b"aiff"
         | b"wma" => Some(Kind::Audio),
+        b"pdf" | b"ppt" | b"pptx" => Some(Kind::Document),
         _ => None,
     }
 }
@@ -178,7 +187,9 @@ pub fn stream_kind_hint(url: &url::Url) -> Option<Kind> {
     let segment = url
         .path_segments()
         .and_then(|mut segments| segments.rfind(|segment| !segment.is_empty()))?;
-    kind_of(Path::new(segment)).or_else(|| {
+    kind_of(Path::new(segment))
+        .filter(|kind| *kind != Kind::Document)
+        .or_else(|| {
         let ext = Path::new(segment).extension()?.to_str()?;
         (ext.eq_ignore_ascii_case("m3u")
             || ext.eq_ignore_ascii_case("m3u8")
@@ -1098,6 +1109,26 @@ mod tests {
         assert_eq!(kind_of(Path::new("shot.HEIC")), Some(Kind::Photo));
         assert!(is_subtitle(Path::new("movie.chs.ass")));
         assert!(!is_subtitle(Path::new("movie.mp4")));
+    }
+
+    #[test]
+    fn document_extensions_are_unique_and_classified_separately_from_stream_media() {
+        let extensions: Vec<&str> = super::document_extensions().collect();
+        assert_eq!(extensions, vec!["pdf", "ppt", "pptx"]);
+        for ext in extensions {
+            assert_eq!(kind_of(Path::new(&format!("sample.{ext}"))), Some(Kind::Document));
+        }
+        for raw in [
+            "https://example.test/manual.pdf",
+            "https://example.test/slides.ppt",
+            "https://example.test/slides.pptx",
+        ] {
+            assert_eq!(
+                stream_kind_hint(&url::Url::parse(raw).unwrap()),
+                None,
+                "office documents are local WPS queue entries, not MPV streams"
+            );
+        }
     }
 
     #[test]

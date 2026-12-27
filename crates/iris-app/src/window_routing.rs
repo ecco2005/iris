@@ -45,7 +45,7 @@ impl WindowOccupancy {
                 Some(Kind::Audio) if !paused && !ended => Self::AudioPlaying,
                 Some(Kind::Audio) => Self::AudioPaused,
                 Some(Kind::Photo) => Self::Photo,
-                None => Self::Idle,
+                Some(Kind::Document) | None => Self::Idle,
             };
         }
         if has_error {

@@ -452,7 +452,7 @@ fn build_media_info_rows(
         Some(Kind::Audio) => {
             append_audio_info_rows(&mut rows, stats, loc);
         }
-        Some(Kind::Photo) | None => {}
+        Some(Kind::Photo | Kind::Document) | None => {}
     }
     rows
 }

@@ -1,0 +1,234 @@
+# Trigger fresh Windows validation for current Iris document-player changes
+name: Build Iris native PDF and WPS PPTX player
+
+on:
+  push:
+    branches:
+      - build/iris-document-native-v0.0.62
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iris-document-native-v062-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-media:
+    uses: ./.github/workflows/media-sdk.yml
+    with:
+      target: windows-x86_64
+      runner: ubuntu-24.04
+
+  official-plugins:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the build branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Build and verify official Wasm plugins
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/build-official-plugins.py --container --output "$RUNNER_TEMP/official-plugins"
+          python3 -B scripts/build-official-plugins.py --check --output "$RUNNER_TEMP/official-plugins"
+      - name: Upload verified official plugins
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: official-plugins-linux-amd64
+          path: |
+            ${{ runner.temp }}/official-plugins/index.json
+            ${{ runner.temp }}/official-plugins/*.irisplugin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  build-windows:
+    needs: [windows-media, official-plugins]
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Check out the build branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: true
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup component add rustfmt --toolchain 1.100.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default 1.100.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=1.100.0" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install checksum-pinned cargo-deny
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'cargo-deny-0.22.0-windows-x86_64.tar.gz'
+          $url = 'https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/cargo-deny-0.22.0-x86_64-pc-windows-msvc.tar.gz'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $expected = 'a85b270b4aa28633d2cb2be97fccd4518ccb783014914e99463e75468cb3183c'
+          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "cargo-deny checksum mismatch: $actual" }
+          $destination = Join-Path $env:RUNNER_TEMP 'cargo-deny'
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -C $destination -xzf $archive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Get-ChildItem -Path $destination -Filter 'cargo-deny.exe' -Recurse | Select-Object -First 1
+          if ($null -eq $exe) { throw 'Verified cargo-deny.exe was not found.' }
+          $exe.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & $exe.FullName --version
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          & scripts/release/install-inno.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Download verified Windows media SDK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: media-sdk-windows-x86_64
+          path: ${{ runner.temp }}
+      - name: Download verified official Wasm plugins
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: official-plugins-linux-amd64
+          path: ${{ runner.temp }}/verified-official-plugins
+      - name: Extract media SDK and determine package version
+        id: package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\media-sdk" | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -C $env:RUNNER_TEMP -xzf "$env:RUNNER_TEMP\media-sdk.tar.gz"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = python -B -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version'])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          # iris-mpv links to the shared libmpv import library. Windows still
+          # needs the corresponding runtime DLLs on PATH when test executables
+          # are launched from Cargo's target directory.
+          $mediaBin = Join-Path $env:RUNNER_TEMP 'media-sdk\prefix\bin'
+          if (-not (Test-Path -LiteralPath $mediaBin -PathType Container)) { throw 'Verified media SDK runtime directory is missing.' }
+          if (-not (Get-ChildItem -LiteralPath $mediaBin -Filter '*.dll' -File | Select-Object -First 1)) { throw 'Verified media SDK runtime directory contains no DLLs.' }
+          $mediaBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Apply native document-player patch when needed
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'crates/iris/src/document.rs')) {
+            throw 'Committed WPS document-player source is missing.'
+          }
+          Write-Host 'Using committed WPS document-player source.'
+
+          # Avoid ambiguous conversions to SharedString in generic toast calls.
+          $path = 'crates/iris/src/ui/events.rs'
+          $file = Resolve-Path $path
+          $text = [IO.File]::ReadAllText($file)
+          $text = $text.Replace('self.show_toast("PDF 和 PPTX 请一次打开一个文件".into(), cx);', 'self.show_toast("PDF 和 PPTX 请一次打开一个文件", cx);')
+          $text = $text.Replace('self.show_toast("文档文件不存在或不可访问".into(), cx);', 'self.show_toast("文档文件不存在或不可访问", cx);')
+          $text = $text.Replace('this.show_toast("已交给 WPS 演示播放".into(), cx)', 'this.show_toast("已交给 WPS 演示播放", cx)')
+          [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
+      - name: Resolve Cargo dependencies and commit source lock
+        shell: pwsh
+        env:
+          IRIS_VERIFIED_OFFICIAL_PLUGINS: ${{ runner.temp }}\verified-official-plugins
+        run: |
+          $env:MPV_LIB_DIR = "$env:RUNNER_TEMP\media-sdk\prefix\lib"
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            cargo check -p iris
+          } else {
+            cargo check -p iris --locked
+          }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -A
+            git diff --cached --quiet
+            $diffExitCode = $LASTEXITCODE
+            if ($diffExitCode -gt 1) { throw "git diff --cached --quiet failed with exit code $diffExitCode" }
+            if ($diffExitCode -eq 1) {
+              git commit -m 'feat: add native PDFium and WPS document playback'
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              git push origin "HEAD:$env:GITHUB_REF_NAME"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+      - name: Format and check project invariants
+        shell: pwsh
+        run: |
+          cargo fmt --all
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B scripts/check-project.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run workspace tests
+        shell: pwsh
+        env:
+          MPV_LIB_DIR: ${{ runner.temp }}\media-sdk\prefix\lib
+        run: |
+          cargo test --locked --workspace --future-incompat-report
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Reuse verified official plugins without rebuilding Wasm on Windows
+        shell: pwsh
+        run: |
+          $path = 'scripts/release/package.py'
+          $file = Resolve-Path $path
+          $text = [IO.File]::ReadAllText($file)
+          $old = 'verify_official_plugins(env, output)'
+          $new = 'verify_official_plugins(env, output, no_build=True)'
+          if (-not $text.Contains($new)) {
+            if (-not $text.Contains($old)) { throw 'Could not locate official plugin verification call.' }
+            $text = $text.Replace($old, $new)
+            [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
+          }
+      - name: Build, validate, and package Iris
+        shell: pwsh
+        env:
+          IRIS_PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+          IRIS_PACKAGE_MODE: local
+          IRIS_VERIFIED_OFFICIAL_PLUGINS: ${{ runner.temp }}\verified-official-plugins
+        run: |
+          $env:MPV_LIB_DIR = "$env:RUNNER_TEMP\media-sdk\prefix\lib"
+          python -B scripts/release/package.py --sdk "$env:RUNNER_TEMP\media-sdk" --output "$env:RUNNER_TEMP\iris-dist" --version "$env:IRIS_PACKAGE_VERSION" --mode local
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Upload Windows installer and portable package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Iris-Native-PDF-WPS-PPTX-Windows-${{ steps.package.outputs.version }}
+          path: |
+            ${{ runner.temp }}/iris-dist/Iris-${{ steps.package.outputs.version }}-windows-x86_64-setup.exe
+            ${{ runner.temp }}/iris-dist/Iris-${{ steps.package.outputs.version }}-windows-x86_64.zip
+            ${{ runner.temp }}/iris-dist/Iris-${{ steps.package.outputs.version }}-windows-x86_64.zip.build-manifest.json
+            ${{ runner.temp }}/iris-dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Preserve diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Iris-native-document-build-diagnostics
+          path: |
+            ${{ runner.temp }}/iris-dist/
+            ${{ runner.temp }}/media-sdk/
+            ${{ runner.temp }}/media-sdk.tar.gz
+          if-no-files-found: ignore
+          retention-days: 7

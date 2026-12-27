@@ -45,6 +45,56 @@ pub enum MediaOpenCommit {
 }
 
 impl<S: SessionPort> AppModel<S> {
+    /// Commits a WPS document as the active URI while the native MPV session is idle.
+    /// Queue order, shuffle, repeat, persistence, and row highlighting remain owned by PlayQueue.
+    pub fn begin_external_document_open(
+        &mut self,
+        uri: MediaUri,
+        replay: Option<crate::QueueReplay>,
+    ) {
+        let queue_revision = self.catalog.queue().revision();
+        if let Some(replay) = replay {
+            self.catalog.confirm_stream_item(
+                &self.plugins,
+                crate::plugins::ConfirmedStreamItem::Queue {
+                    uri: uri.clone(),
+                    replay: Some(replay),
+                    entry: None,
+                },
+            );
+        } else {
+            let queued = if self.catalog.queue().contains(&uri) {
+                self.catalog.select_external_queue_item(&uri)
+            } else {
+                self.catalog.prepare_native_queue_item(Some(&uri));
+                self.catalog.reserve_native_queue_item(&uri)
+            };
+            if queued {
+                self.catalog.confirm_stream_item(
+                    &self.plugins,
+                    crate::plugins::ConfirmedStreamItem::Queue {
+                        uri: uri.clone(),
+                        replay: None,
+                        entry: None,
+                    },
+                );
+            }
+        }
+        if self.catalog.queue().revision() != queue_revision {
+            self.save_queue_if_allowed();
+        }
+        self.external_document_uri = Some(uri);
+    }
+
+    pub fn clear_external_document(&mut self) {
+        self.external_document_uri = None;
+        self.catalog.prepare_native_queue_item(None);
+    }
+
+    pub fn external_document_is(&self, uri: &MediaUri) -> bool {
+        self.external_document_uri.as_ref() == Some(uri)
+    }
+
     pub fn has_media_load_pending(&self) -> bool {
         self.playback.pending_uri().is_some()
             || self.catalog.has_remote_load()
@@ -186,6 +236,7 @@ impl<S: SessionPort> AppModel<S> {
 
     /// Stops active media and transitions playback cleanly back to idle/welcome state.
     pub fn stop_to_idle(&mut self) -> Result<()> {
+        self.clear_external_document();
         self.photo_edits.cancel_advance();
         self.opening_native_queue = None;
         self.catalog.prepare_native_queue_item(None);
@@ -199,6 +250,7 @@ impl<S: SessionPort> AppModel<S> {
     /// without clearing active catalog/photo filters so a retry can still resolve the next
     /// filtered photo on success or reopen the same photo on failure.
     pub fn release_playback_for_trash(&mut self) -> Result<()> {
+        self.clear_external_document();
         self.photo_edits.cancel_advance();
         self.opening_native_queue = None;
         self.catalog.prepare_native_queue_item(None);
@@ -237,6 +289,7 @@ impl<S: SessionPort> AppModel<S> {
     }
 
     pub fn begin_local_open(&mut self, first: Option<PathBuf>) -> u64 {
+        self.clear_external_document();
         self.plugins.clear_active_stream_meta();
         self.catalog
             .prepare_native_queue_item(first.as_deref().map(MediaUri::from).as_ref());
@@ -244,6 +297,7 @@ impl<S: SessionPort> AppModel<S> {
     }
 
     pub fn begin_local_uri_open(&mut self, uri: MediaUri, intent: LocalOpenIntent) -> u64 {
+        self.clear_external_document();
         self.plugins.clear_active_stream_meta();
         self.catalog.prepare_native_queue_item(Some(&uri));
         self.playback.begin_uri_load(Some(uri), intent)
@@ -253,6 +307,7 @@ impl<S: SessionPort> AppModel<S> {
         &mut self,
         uri: &MediaUri,
     ) -> (u64, HttpCancel, Arc<futures::lock::Mutex<()>>) {
+        self.clear_external_document();
         self.catalog.prepare_native_queue_item(Some(uri));
         let generation = self.playback.begin_remote_load();
         let (cancel, slot) = self.catalog.begin_remote_load();
@@ -260,6 +315,7 @@ impl<S: SessionPort> AppModel<S> {
     }
 
     pub fn prepare_direct_remote_entry(&mut self) -> PluginBatchOutcome {
+        self.clear_external_document();
         // Keep the playing child's identity until the caller saves progress.
         // Advancing the media epoch then releases the stream metadata.
         let mut out = self.catalog.close_plugin_browse(&mut self.plugins);
@@ -276,6 +332,9 @@ impl<S: SessionPort> AppModel<S> {
     }
 
     fn navigation_uri(&self) -> Option<MediaUri> {
+        if let Some(uri) = &self.external_document_uri {
+            return Some(uri.clone());
+        }
         let (uri, replay) = if let Some((uri, intent)) = self.playback.pending_local_open() {
             (uri.clone(), intent.replay())
         } else {
@@ -365,6 +424,9 @@ impl<S: SessionPort> AppModel<S> {
 
     /// An admitted URI or pending path alone cannot identify a playing queue row.
     pub(super) fn loaded_media_uri(&self) -> Option<MediaUri> {
+        if let Some(uri) = &self.external_document_uri {
+            return Some(uri.clone());
+        }
         let session = self.playback.session();
         if session.is_loaded() {
             session.current_media_uri()
@@ -869,24 +931,39 @@ impl<S: SessionPort> AppModel<S> {
         (next, wb)
     }
 
-    pub fn remove_queue_at(&mut self, ix: usize) -> Option<QueueItem> {
-        let removed = self.catalog.remove_queue_at(ix);
-        if removed.is_some() {
-            if self.catalog.queue().is_empty() {
-                self.queue_pause_after_each = false;
-            }
-            self.save_queue_if_allowed();
+    fn queue_items_removed(&mut self) {
+        if self.catalog.queue().is_empty() {
+            self.queue_pause_after_each = false;
         }
-        removed
+        self.save_queue_if_allowed();
+    }
+
+    /// Validate the whole selection before mutation, then use the normal
+    /// removal path for cursor, metadata and return-to-source bookkeeping.
+    pub fn remove_queue_indices(&mut self, indices: &std::collections::BTreeSet<usize>) -> bool {
+        if indices
+            .last()
+            .is_none_or(|&last| last >= self.catalog.queue().len())
+        {
+            return false;
+        }
+        for &ix in indices.iter().rev() {
+            self.catalog.remove_queue_at(ix);
+        }
+        self.queue_items_removed();
+        true
+    }
+
+    pub fn remove_queue_at(&mut self, ix: usize) -> Option<QueueItem> {
+        let removed = self.catalog.remove_queue_at(ix)?;
+        self.queue_items_removed();
+        Some(removed)
     }
 
     pub fn remove_queue_uri(&mut self, uri: &MediaUri) -> bool {
         let removed = self.catalog.remove_queue_uri(uri);
         if removed {
-            if self.catalog.queue().is_empty() {
-                self.queue_pause_after_each = false;
-            }
-            self.save_queue_if_allowed();
+            self.queue_items_removed();
         }
         removed
     }

@@ -210,7 +210,7 @@ impl DockVisibility {
                 let cost = if show_ab { 42. } else { 0. };
                 (false, show_ab, (w - cost).max(0.))
             }
-            Kind::Photo => (false, false, w),
+            Kind::Photo | Kind::Document => (false, false, w),
         };
         // Gate plugin toolbar/status strictly on true geometric width (`raw_w`) so empty slots
         // never self-bootstrap plugin buttons onto a narrow dock and clip `More`/`Fullscreen`.
@@ -253,6 +253,7 @@ impl DockVisibility {
                     raw_w >= 560.
                 },
             ),
+            Kind::Document => (false, false),
         };
         let status_inline =
             show_plugin_status.then(|| slots.status_badges.min(visible_status_badge_limit(raw_w)));
@@ -327,6 +328,29 @@ impl DockVisibility {
                 show_photo_rotate: w_sec >= 640.,
                 show_photo_flip_h: w_sec >= 760.,
                 show_photo_filmstrip: w_sec >= 680.,
+            },
+            Kind::Document => Self {
+                compact,
+                show_frame_step: false,
+                show_idle_ab_loop: false,
+                show_subtitles: false,
+                show_audio_track: false,
+                show_audio_lang: false,
+                show_speed: false,
+                show_loop: false,
+                show_volume_bars: false,
+                show_favorite: w_sec >= 720.,
+                show_info: w_sec >= 860.,
+                status_inline: None,
+                toolbar_inline: None,
+                show_stream_variant: false,
+                show_photo_zoom_pct: false,
+                show_photo_slideshow: false,
+                show_photo_fit: false,
+                show_photo_actual: false,
+                show_photo_rotate: false,
+                show_photo_flip_h: false,
+                show_photo_filmstrip: false,
             },
         }
     }
@@ -404,6 +428,10 @@ impl DockVisibility {
                     self.status_inline.is_some(),
                     DockOverflowControl::PluginStatus,
                 ),
+            ],
+            Kind::Document => &[
+                (self.show_favorite, DockOverflowControl::Favorite),
+                (self.show_info, DockOverflowControl::MediaInfo),
             ],
         };
         pairs
@@ -689,6 +717,7 @@ pub(super) fn render_more_button(
             "更多工具 / 幻灯片 / 色彩调整 / 镜像 / 详情",
             "More Tools / Slideshow / Image EQ / Flip / Info",
         ),
+        Kind::Document => loc.pick("WPS 文档播放 / 收藏 / 详情", "WPS document / Favorite / Info"),
         Kind::Audio => loc.pick(
             "更多控制 / 跳转时间 / A-B 循环 / 标记 / 章节",
             "More Controls / Jump to Time / A-B Loop / Markers / Chapters",

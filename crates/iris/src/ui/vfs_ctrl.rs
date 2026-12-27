@@ -238,6 +238,9 @@ impl WindowShell {
         fallback_title: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if !matches!(uri, MediaUri::Local(path) if crate::document::is_document_path(path)) {
+            self.close_current_wps_document_detached(cx);
+        }
         match uri {
             MediaUri::Local(path) => self.open_path(path, cx),
             MediaUri::Archive { archive, entry } => self.open_archive_entry(archive, entry, cx),
@@ -262,6 +265,9 @@ impl WindowShell {
     }
 
     pub(super) fn open_catalog_item(&mut self, item: CatalogItem, cx: &mut Context<Self>) {
+        if !matches!(&item.uri, MediaUri::Local(path) if crate::document::is_document_path(path)) {
+            self.close_current_wps_document_detached(cx);
+        }
         if !item.is_folder() && !matches!(item.uri, MediaUri::Plugin { .. }) {
             self.app.select_playlist_source(item.uri.clone());
         }
@@ -554,12 +560,16 @@ impl WindowShell {
         match action {
             StepAction::OpenMediaUri { uri, title, replay } => match (&uri, replay) {
                 (MediaUri::Local(path), Some(replay)) => {
-                    self.start_local_open(
-                        path,
-                        iris_app::LocalOpenIntent::Replay(replay),
-                        None,
-                        cx,
-                    );
+                    if crate::document::is_document_path(path) {
+                        self.open_document_path_with_replay(path, Some(replay), cx);
+                    } else {
+                        self.start_local_open(
+                            path,
+                            iris_app::LocalOpenIntent::Replay(replay),
+                            None,
+                            cx,
+                        );
+                    }
                 }
                 (MediaUri::Archive { archive, entry }, Some(replay)) => {
                     self.open_archive_entry_with_intent(

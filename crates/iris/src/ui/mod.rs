@@ -131,7 +131,7 @@ pub(in crate::ui) struct CatalogUiState {
     pub(in crate::ui) dir_focus_index: Option<usize>,
     pub(in crate::ui) playlist_segment_menu: Option<iris_app::sidebar_pages::PlaylistRowKey>,
     pub(in crate::ui) playlist_jump: Option<iris_app::sidebar_pages::PlaylistRowKey>,
-    pub(in crate::ui) playlist_focus: Option<iris_app::sidebar_pages::PlaylistRowKey>,
+    pub(in crate::ui) playlist_selection: sidebar::playlist::PlaylistSelection,
     pub(in crate::ui) sidebar_kb_active: bool,
     pub(in crate::ui) source_tab_dropdown_open: bool,
     pub(in crate::ui) auto_load_more_key: Option<AutoLoadMoreKey>,
@@ -198,6 +198,7 @@ pub(in crate::ui) struct WindowShell {
     focus: FocusHandle,
     viewport: Viewport,
     photos: native_photo::NativePhotos,
+    pub(in crate::ui) document: crate::document::DocumentState,
     photo_transfer: photo_transfer::PhotoTransfer,
     catalog_ui: CatalogUiState,
     overlays: OverlayState,
@@ -921,6 +922,7 @@ impl WindowShell {
             focus,
             viewport: Viewport::new(video),
             photos,
+            document: crate::document::DocumentState::default(),
             photo_transfer: photo_transfer::PhotoTransfer::default(),
             catalog_ui,
             overlays: OverlayState::default(),
@@ -2001,7 +2003,7 @@ impl WindowShell {
                 })
                 .detach();
             }
-            Kind::Audio => {}
+            Kind::Audio | Kind::Document => {}
         }
     }
 
@@ -2063,6 +2065,7 @@ impl WindowShell {
         }
         self.catalog_ui.store_flush.take();
         self.photos.clear_viewer();
+        self.document.clear();
         self.photo_transfer.clear();
         self.video_preview.shutdown();
         self.timeline_curve.clear();

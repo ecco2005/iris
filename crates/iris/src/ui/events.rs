@@ -534,8 +534,19 @@ impl WindowShell {
         cx: &mut Context<Self>,
     ) {
         let LaunchPaths { plan, opening } = paths;
+        let contains_document = match &plan.media_action {
+            OpenMediaBatchAction::SinglePath(path) => {
+                crate::document::is_document_path(path)
+            }
+            OpenMediaBatchAction::MultiQueue(paths) => paths
+                .iter()
+                .any(|path| crate::document::is_document_path(path)),
+            OpenMediaBatchAction::None => false,
+        };
         if self.settings().privacy_mode
-            && (plan.package_to_review.is_some() || !plan.subtitles.is_empty())
+            && (plan.package_to_review.is_some()
+                || !plan.subtitles.is_empty()
+                || contains_document)
         {
             platform::clear_os_recent_documents();
         }
@@ -545,25 +556,39 @@ impl WindowShell {
         match plan.media_action {
             OpenMediaBatchAction::None => {}
             OpenMediaBatchAction::SinglePath(path) => {
-                self.start_local_open(&path, LocalOpenIntent::Select, opening, cx)
+                if crate::document::is_document_path(&path) {
+                    self.open_document_path(&path, cx);
+                } else {
+                    self.start_local_open(&path, LocalOpenIntent::Select, opening, cx)
+                }
             }
-            OpenMediaBatchAction::MultiQueue(paths) => self.open_multi_queue(paths, cx),
+            OpenMediaBatchAction::MultiQueue(paths) => {
+                if paths.iter().any(|path| crate::document::is_document_path(path)) {
+                    self.show_toast("文档请添加到播放列表，或一次打开一个文件", cx);
+                } else {
+                    self.open_multi_queue(paths, cx)
+                }
+            },
         }
-        let pending = self.media_load_pending();
-        let subtitles = plan
-            .subtitles
-            .into_iter()
-            .map(|path| PendingSubtitle {
-                path,
-                slot: SubtitleSlot::Primary,
-            })
-            .collect();
-        if self
-            .app
-            .playback_mut()
-            .enqueue_subtitles(subtitles, pending)
-        {
-            self.flush_pending_subtitles(cx);
+        // A document is displayed or delegated to WPS, not loaded into the
+        // media queue. Do not leave subtitle sidecars pending against that open.
+        if !contains_document {
+            let pending = self.media_load_pending();
+            let subtitles = plan
+                .subtitles
+                .into_iter()
+                .map(|path| PendingSubtitle {
+                    path,
+                    slot: SubtitleSlot::Primary,
+                })
+                .collect();
+            if self
+                .app
+                .playback_mut()
+                .enqueue_subtitles(subtitles, pending)
+            {
+                self.flush_pending_subtitles(cx);
+            }
         }
     }
 
@@ -652,7 +677,26 @@ impl WindowShell {
     }
 
     pub(crate) fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.start_local_open(path, LocalOpenIntent::Select, None, cx);
+        if crate::document::is_document_path(path) {
+            self.open_document_path_with_replay(path, None, cx);
+        } else {
+            self.close_current_wps_document_detached(cx);
+            self.start_local_open(path, LocalOpenIntent::Select, None, cx);
+        }
+    }
+
+    pub(in crate::ui) fn close_current_wps_document_detached(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.document.clear();
+        self.app.clear_external_document();
+        if let Some(path) = path {
+            let task = cx
+                .background_executor()
+                .spawn(async move { crate::document::close_wps_document(&path) });
+            task.detach();
+        }
     }
 
     pub(in crate::ui) fn open_archive_entry(
@@ -789,6 +833,82 @@ impl WindowShell {
         }
     }
 
+    pub(in crate::ui) fn open_document_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.open_document_path_with_replay(path, None, cx);
+    }
+
+    pub(in crate::ui) fn open_document_path_with_replay(
+        &mut self,
+        path: &Path,
+        replay: Option<iris_app::QueueReplay>,
+        cx: &mut Context<Self>,
+    ) {
+        if !path.is_file() {
+            self.show_toast("文档文件不存在或不可访问", cx);
+            return;
+        }
+        self.end_photo_peek(None, cx);
+        self.cancel_media_loads();
+        self.overlays.close_menus();
+        self.catalog_ui.slideshow.stop();
+        self.catalog_ui.slideshow_task.take();
+        if let Err(error) = self.app.stop_to_idle() {
+            self.show_toast(format!("停止当前播放失败，未打开文档：{error}"), cx);
+            return;
+        }
+        self.photos.clear_viewer();
+        self.audio_cover.clear();
+        self.video_preview.clear_hover();
+        self.sleep_preventer.set_active(false);
+        self.sync_native_photo(cx);
+
+        let previous = self.document.clear();
+        let path = path.to_owned();
+        let uri = MediaUri::Local(path.clone());
+        self.app.begin_external_document_open(uri.clone(), replay);
+        let generation = self.document.start(path.clone());
+        self.notify_ui(cx);
+
+        let task = cx.background_executor().spawn(async move {
+            if let Some(previous) = previous
+                && previous != path
+            {
+                let _ = crate::document::close_wps_document(&previous);
+            }
+            crate::document::play_with_wps_until_closed(&path)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.document.finish(generation) {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        if this.app.is_queue_active_for_current() {
+                            use iris_core::settings::OnEof;
+                            match this.app.effective_playback_mode() {
+                                OnEof::Next => this.step_with_mode(1, false, false, cx),
+                                OnEof::RepeatAll => this.step_with_mode(1, true, false, cx),
+                                OnEof::Shuffle => this.step_with_mode(1, true, true, cx),
+                                OnEof::Pause | OnEof::Loop => {}
+                            }
+                        } else {
+                            this.app.clear_external_document();
+                        }
+                    }
+                    Err(error) => {
+                        this.app.clear_external_document();
+                        this.show_toast(error, cx);
+                    }
+                }
+                this.notify_ui(cx);
+            });
+        })
+        .detach();
+        self.notify_ui(cx);
+    }
+
     pub(super) fn start_local_open(
         &mut self,
         path: &Path,
@@ -796,6 +916,7 @@ impl WindowShell {
         opening: Option<(LaunchDecode, Task<LocalOpen>)>,
         cx: &mut Context<Self>,
     ) {
+        self.close_current_wps_document_detached(cx);
         self.end_photo_peek(None, cx);
         let selecting = intent != LocalOpenIntent::PhotoFallback;
         let coalesce = selecting && self.playback().should_coalesce_photo_open(path);
@@ -911,6 +1032,7 @@ impl WindowShell {
     }
 
     fn open_multi_queue(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.document.clear();
         self.end_photo_peek(None, cx);
         if self.settings().privacy_mode && !paths.is_empty() {
             platform::clear_os_recent_documents();

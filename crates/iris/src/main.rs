@@ -6,6 +6,7 @@
 
 mod assets;
 mod debug;
+mod document;
 mod instance;
 mod platform;
 mod theme;

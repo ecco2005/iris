@@ -213,7 +213,7 @@ mod spec {
     pub(super) const FILE_ASSOC_KEY: &str = r"Software\Iris\Capabilities\FileAssociations";
     pub(super) const PROGID_FRIENDLY_NAME: &str = "Iris media";
     pub(super) const APP_NAME: &str = "Iris";
-    pub(super) const APP_DESCRIPTION: &str = "Iris media player";
+    pub(super) const APP_DESCRIPTION: &str = "Iris media and document player";
     pub(super) const DEFAULT_APPS_APP_URI: &str = "ms-settings:defaultapps?registeredAppUser=Iris";
     pub(super) const DEFAULT_APPS_FALLBACK_URI: &str = "ms-settings:defaultapps";
 
@@ -307,7 +307,7 @@ mod spec {
                 data: icon,
             },
         ];
-        for ext in iris_core::library::media_extensions() {
+        for ext in iris_core::library::media_extensions().chain(iris_core::library::document_extensions()) {
             entries.push(RegistryValueSpec {
                 subkey: format!(r"Software\Classes\.{ext}\OpenWithProgids"),
                 name: Some(PROGID.into()),
@@ -390,7 +390,7 @@ mod spec {
                 ));
             }
         };
-        for ext in iris_core::library::media_extensions() {
+        for ext in iris_core::library::media_extensions().chain(iris_core::library::document_extensions()) {
             push_ext(ext);
         }
         for dot_ext in extra_dot_exts {
@@ -927,7 +927,7 @@ mod win32 {
                 read_reg_sz(hkey, PROGID_ICON_KEY, None).as_deref(),
                 Some(r"C:\Users\Alice\Portable Iris\iris.exe,0")
             );
-            for ext in iris_core::library::media_extensions() {
+            for ext in iris_core::library::media_extensions().chain(iris_core::library::document_extensions()) {
                 assert_eq!(
                     read_reg_sz(hkey, FILE_ASSOC_KEY, Some(&format!(".{ext}"))).as_deref(),
                     Some(PROGID)
@@ -1001,7 +1001,7 @@ mod tests {
     fn registry_plan_matches_windows_installer_schema_and_all_media_extensions() {
         let exe = Path::new(r"\\?\C:\Users\Alice\AppData\Local\Programs\Iris\iris.exe");
         let entries = build_registration_entries(exe).expect("valid exe path");
-        let exts: Vec<&str> = iris_core::library::media_extensions().collect();
+        let exts: Vec<&str> = iris_core::library::media_extensions().chain(iris_core::library::document_extensions()).collect();
         assert_eq!(entries.len(), 7 + exts.len() * 2);
 
         let expected_exe = r"C:\Users\Alice\AppData\Local\Programs\Iris\iris.exe";
@@ -1217,8 +1217,11 @@ mod tests {
             ".".to_string(),
         ];
         let keys = open_with_cleanup_keys(&extras);
-        let canonical_count = iris_core::library::media_extensions().count();
-        // Only `.ogv` is a new valid extension; `.MKV` dedupes against `mkv`, invalid ones are rejected.
+        let canonical_count = iris_core::library::media_extensions()
+            .chain(iris_core::library::document_extensions())
+            .count();
+        // PDF/PPTX are canonical document types; only `.ogv` is new here.
+        // `.MKV` dedupes against `mkv`, and unsafe names are rejected.
         assert_eq!(keys.len(), canonical_count + 1);
         assert!(keys.contains(&(
             r"Software\Classes\.ogv\OpenWithProgids".into(),

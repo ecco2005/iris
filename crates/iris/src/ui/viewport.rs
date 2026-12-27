@@ -373,6 +373,7 @@ pub(in crate::ui) fn build_viewport_key_context_with_sidebar_modes(
                 Some(Kind::Photo) => "image",
                 Some(Kind::Video) => "video",
                 Some(Kind::Audio) => "audio",
+                Some(Kind::Document) => "document",
                 None => "none",
             },
         );
@@ -1113,6 +1114,8 @@ pub(in crate::ui) fn render_viewport(
     let subtitle_drop_primary_label = m
         .ui_locale()
         .pick("松开以打开主字幕", "Drop to open primary subtitle");
+    let document_active = m.document.is_active();
+    let document_label = m.document.label();
     let kind = session.kind();
     let fullscreen = m.is_fullscreen();
     let overlay_dock_kind = m.overlay_dock_kind();
@@ -1189,7 +1192,7 @@ pub(in crate::ui) fn render_viewport(
         !media_failed && matches!(kind, Some(Kind::Photo | Kind::Video)) && m.image_can_pan();
     let panning = vp.drag_origin.is_some();
     let show_empty =
-        !has_media && m.playback().pending_path().is_none() && !m.playback().loading_visible();
+        !document_active && !has_media && m.playback().pending_path().is_none() && !m.playback().loading_visible();
     let failed_photo = m.photo_open_failed() && !m.media_load_pending();
     let gallery = m.gallery_open();
     let show_filmstrip = m.photo_filmstrip_visible();
@@ -1283,6 +1286,27 @@ pub(in crate::ui) fn render_viewport(
         })
         .when(show_empty, |d| {
             d.child(super::viewport_cards::render_empty_state(model, t, cx))
+        })
+        .when_some(document_label, |d, label| {
+            d.child(
+                div()
+                    .absolute()
+                    .bottom(px(18.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .px(px(12.))
+                            .py(px(6.))
+                            .rounded(t.radius_md)
+                            .bg(t.overlay)
+                            .text_color(t.text)
+                            .text_size(t.text_sm)
+                            .child(label),
+                    ),
+            )
         })
         .when_some(m.photo_preview_label(), |d, label| {
             d.child(

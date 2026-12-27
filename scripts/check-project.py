@@ -975,12 +975,18 @@ def check_file_association_extensions(
     file_assoc_rs: str,
 ):
     """Windows installer, macOS bundle Info.plist, and runtime file associations must stay synced with iris-core."""
-    expected = (
+    media_expected = (
         _rust_str_list(core_library, "VIDEO_EXT")
         + _rust_str_list(core_library, "PHOTO_EXT")
         + _rust_str_list(core_library, "LOCAL_PREVIEW_EXT")
         + _rust_str_list(core_library, "AUDIO_EXT")
     )
+    document_expected = (
+        _rust_str_list(core_library, "DOCUMENT_EXT")
+        if re.search(r"(?m)^pub const DOCUMENT_EXT\s*:", core_library)
+        else []
+    )
+    windows_expected = media_expected + document_expected
     iss_match = re.search(r'(?m)^#define Extensions "([^"]+)"', installer_iss)
     _require(iss_match is not None, "scripts/release/windows-installer.iss must define `Extensions`")
     raw_iss = iss_match.group(1)
@@ -990,8 +996,8 @@ def check_file_association_extensions(
     )
     iss_exts = raw_iss.split()
     _require(
-        iss_exts == expected,
-        f"windows-installer.iss extensions {iss_exts} must match iris-core {expected}",
+        iss_exts == windows_expected,
+        f"windows-installer.iss extensions {iss_exts} must match iris-core media + document extensions {windows_expected}",
     )
 
     pkg_tree = ast.parse(package_py, filename="scripts/release/package.py")
@@ -1003,14 +1009,15 @@ def check_file_association_extensions(
                     pkg_exts = list(ast.literal_eval(node.value))
     _require(pkg_exts is not None, "scripts/release/package.py must define `MEDIA_EXTENSIONS`")
     _require(
-        pkg_exts == expected,
-        f"package.py MEDIA_EXTENSIONS {pkg_exts} must match iris-core {expected}",
+        pkg_exts == media_expected,
+        f"package.py MEDIA_EXTENSIONS {pkg_exts} must match iris-core media extensions {media_expected}",
     )
 
     assoc_prod = prod_code_only(file_assoc_rs)
     _require(
-        "media_extensions()" in assoc_prod,
-        "crates/iris/src/platform/file_associations.rs must iterate `iris_core::library::media_extensions()`",
+        "media_extensions()" in assoc_prod
+        and (not document_expected or "document_extensions()" in assoc_prod),
+        "crates/iris/src/platform/file_associations.rs must iterate `media_extensions()` and, when DOCUMENT_EXT exists, `document_extensions()`",
     )
 
 

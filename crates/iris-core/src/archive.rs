@@ -352,7 +352,7 @@ fn check_ratio(
 fn max_bytes_for_kind(kind: Kind) -> u64 {
     match kind {
         Kind::Photo => MAX_PHOTO_ENTRY_BYTES,
-        Kind::Video | Kind::Audio => MAX_STAGED_MEDIA_ENTRY_BYTES,
+        Kind::Video | Kind::Audio | Kind::Document => MAX_STAGED_MEDIA_ENTRY_BYTES,
     }
 }
 
@@ -538,6 +538,11 @@ pub fn index_archive(archive_path: &Path) -> Result<ArchiveDirectory, ArchiveErr
 
         let entry_as_path = Path::new(raw_name);
         if let Some(kind) = library::kind_of(entry_as_path) {
+            // WPS requires a real filesystem path. Do not expose compressed
+            // Office/PDF entries as queue items that WPS cannot open directly.
+            if kind == Kind::Document {
+                continue;
+            }
             check_compression(file.compression())?;
             let size = file.size();
             if size > max_bytes_for_kind(kind) {
