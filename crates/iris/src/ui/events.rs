@@ -538,10 +538,9 @@ impl WindowShell {
             OpenMediaBatchAction::SinglePath(path) => {
                 crate::document::is_document_path(path)
             }
-            OpenMediaBatchAction::MultiQueue(paths) => paths.iter().any(|path| {
-                crate::document::is_pdf_path(path)
-                    || crate::document::is_presentation_path(path)
-            }),
+            OpenMediaBatchAction::MultiQueue(paths) => paths
+                .iter()
+                .any(|path| crate::document::is_document_path(path)),
             OpenMediaBatchAction::None => false,
         };
         if self.settings().privacy_mode
@@ -565,7 +564,7 @@ impl WindowShell {
             }
             OpenMediaBatchAction::MultiQueue(paths) => {
                 if paths.iter().any(|path| crate::document::is_document_path(path)) {
-                    self.show_toast("PDF 和 PPTX 请一次打开一个文件", cx);
+                    self.show_toast("文档请添加到播放列表，或一次打开一个文件", cx);
                 } else {
                     self.open_multi_queue(paths, cx)
                 }
