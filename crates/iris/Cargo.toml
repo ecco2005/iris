@@ -48,7 +48,6 @@ libc.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 libwebp-sys = { version = "=0.14.5", default-features = false }
-pdfium-render = { version = "=0.9.8", default-features = false, features = ["image_latest", "thread_safe", "pdfium_8179"] }
 gpui_platform_windows = { workspace = true, features = ["d3d11"] }
 windows-core.workspace = true
 windows = { workspace = true, features = ["Foundation", "Media", "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Touch", "Win32_UI_ColorSystem", "Win32_UI_Shell"] }
