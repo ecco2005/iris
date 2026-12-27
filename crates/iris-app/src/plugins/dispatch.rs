@@ -1739,10 +1739,11 @@ fn snapshot_matches_live_state<P: SessionPort>(
     meta: &WorkspaceSnapshotMeta,
 ) -> bool {
     let st = player.state();
-    let expected_kind = player.kind().map(|k| match k {
-        Kind::Video => MediaKind::Video,
-        Kind::Photo => MediaKind::Photo,
-        Kind::Audio => MediaKind::Audio,
+    let expected_kind = player.kind().and_then(|k| match k {
+        Kind::Video => Some(MediaKind::Video),
+        Kind::Photo => Some(MediaKind::Photo),
+        Kind::Audio => Some(MediaKind::Audio),
+        Kind::Document => None,
     });
     let expected_media = expected_kind.map(|_| media_id);
 
