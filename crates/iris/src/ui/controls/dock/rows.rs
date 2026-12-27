@@ -39,6 +39,7 @@ pub(super) fn build_tokens(
     let mut toks = match kind {
         Kind::Video | Kind::Audio => build_av_tokens(model, kind, vis, t, cx),
         Kind::Photo => build_photo_tokens(model, vis, t, window, cx),
+        Kind::Document => Vec::new(),
     };
     let m = model.read(cx);
     if vis.show_favorite
