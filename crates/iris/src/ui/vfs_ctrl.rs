@@ -560,12 +560,16 @@ impl WindowShell {
         match action {
             StepAction::OpenMediaUri { uri, title, replay } => match (&uri, replay) {
                 (MediaUri::Local(path), Some(replay)) => {
-                    self.start_local_open(
-                        path,
-                        iris_app::LocalOpenIntent::Replay(replay),
-                        None,
-                        cx,
-                    );
+                    if crate::document::is_document_path(path) {
+                        self.open_document_path_with_replay(path, Some(replay), cx);
+                    } else {
+                        self.start_local_open(
+                            path,
+                            iris_app::LocalOpenIntent::Replay(replay),
+                            None,
+                            cx,
+                        );
+                    }
                 }
                 (MediaUri::Archive { archive, entry }, Some(replay)) => {
                     self.open_archive_entry_with_intent(
