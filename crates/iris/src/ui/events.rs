@@ -536,8 +536,7 @@ impl WindowShell {
         let LaunchPaths { plan, opening } = paths;
         let contains_document = match &plan.media_action {
             OpenMediaBatchAction::SinglePath(path) => {
-                crate::document::is_pdf_path(path)
-                    || crate::document::is_presentation_path(path)
+                crate::document::is_document_path(path)
             }
             OpenMediaBatchAction::MultiQueue(paths) => paths.iter().any(|path| {
                 crate::document::is_pdf_path(path)
@@ -558,14 +557,14 @@ impl WindowShell {
         match plan.media_action {
             OpenMediaBatchAction::None => {}
             OpenMediaBatchAction::SinglePath(path) => {
-                if crate::document::is_pdf_path(&path) || crate::document::is_presentation_path(&path) {
+                if crate::document::is_document_path(&path) {
                     self.open_document_path(&path, cx);
                 } else {
                     self.start_local_open(&path, LocalOpenIntent::Select, opening, cx)
                 }
             }
             OpenMediaBatchAction::MultiQueue(paths) => {
-                if paths.iter().any(|path| crate::document::is_pdf_path(path) || crate::document::is_presentation_path(path)) {
+                if paths.iter().any(|path| crate::document::is_document_path(path)) {
                     self.show_toast("PDF 和 PPTX 请一次打开一个文件", cx);
                 } else {
                     self.open_multi_queue(paths, cx)
@@ -679,7 +678,26 @@ impl WindowShell {
     }
 
     pub(crate) fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.start_local_open(path, LocalOpenIntent::Select, None, cx);
+        if crate::document::is_document_path(path) {
+            self.open_document_path(path, cx);
+        } else {
+            self.close_current_wps_document_detached(cx);
+            self.start_local_open(path, LocalOpenIntent::Select, None, cx);
+        }
+    }
+
+    pub(in crate::ui) fn close_current_wps_document_detached(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.document.clear();
+        self.app.clear_external_document();
+        if let Some(path) = path {
+            let task = cx
+                .background_executor()
+                .spawn(async move { crate::document::close_wps_document(&path) });
+            task.detach();
+        }
     }
 
     pub(in crate::ui) fn open_archive_entry(
@@ -835,44 +853,44 @@ impl WindowShell {
         self.video_preview.clear_hover();
         self.sleep_preventer.set_active(false);
         self.sync_native_photo(cx);
-        if crate::document::is_pdf_path(path) {
-            self.open_pdf_document(path, cx);
-        } else if crate::document::is_presentation_path(path) {
-            self.document.clear();
-            let path = path.to_owned();
-            let task = cx.background_executor().spawn(async move {
-                crate::document::launch_wps_presentation(&path)
-            });
-            cx.spawn(async move |this, cx| {
-                let result = task.await;
-                let _ = this.update(cx, |this, cx| {
-                    match result {
-                        Ok(()) => this.show_toast("已交给 WPS 演示播放", cx),
-                        Err(error) => this.show_toast(error, cx),
-                    }
-                    this.notify_ui(cx);
-                });
-            })
-            .detach();
-        }
-        self.notify_ui(cx);
-    }
 
-    fn open_pdf_document(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let (generation, path, page) = self.document.begin_pdf(path.to_owned());
+        let previous = self.document.clear();
+        let path = path.to_owned();
+        let uri = MediaUri::Local(path.clone());
+        self.app.begin_external_document_open(uri.clone());
+        let generation = self.document.start(path.clone());
         self.notify_ui(cx);
+
         let task = cx.background_executor().spawn(async move {
-            crate::document::render_pdf_page(&path, page)
+            if let Some(previous) = previous
+                && previous != path
+            {
+                let _ = crate::document::close_wps_document(&previous);
+            }
+            crate::document::play_with_wps_until_closed(&path)
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                if !this.document.finish(generation) {
+                    return;
+                }
                 match result {
-                    Ok((count, image)) => {
-                        this.document.finish_page(generation, count, image);
+                    Ok(()) => {
+                        if this.app.is_queue_active_for_current() {
+                            use iris_core::settings::OnEof;
+                            match this.app.effective_playback_mode() {
+                                OnEof::Next => this.step_with_mode(1, false, false, cx),
+                                OnEof::RepeatAll => this.step_with_mode(1, true, false, cx),
+                                OnEof::Shuffle => this.step_with_mode(1, true, true, cx),
+                                OnEof::Pause | OnEof::Loop => {}
+                            }
+                        } else {
+                            this.app.clear_external_document();
+                        }
                     }
                     Err(error) => {
-                        this.document.fail_page(generation, error.clone());
+                        this.app.clear_external_document();
                         this.show_toast(error, cx);
                     }
                 }
@@ -880,32 +898,7 @@ impl WindowShell {
             });
         })
         .detach();
-    }
-
-    pub(in crate::ui) fn step_document_page(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some((generation, path, page)) = self.document.begin_page(delta) else {
-            return;
-        };
         self.notify_ui(cx);
-        let task = cx.background_executor().spawn(async move {
-            crate::document::render_pdf_page(&path, page)
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok((count, image)) => {
-                        this.document.finish_page(generation, count, image);
-                    }
-                    Err(error) => {
-                        this.document.fail_page(generation, error.clone());
-                        this.show_toast(error, cx);
-                    }
-                }
-                this.notify_ui(cx);
-            });
-        })
-        .detach();
     }
 
     pub(super) fn start_local_open(
@@ -915,7 +908,7 @@ impl WindowShell {
         opening: Option<(LaunchDecode, Task<LocalOpen>)>,
         cx: &mut Context<Self>,
     ) {
-        self.document.clear();
+        self.close_current_wps_document_detached(cx);
         self.end_photo_peek(None, cx);
         let selecting = intent != LocalOpenIntent::PhotoFallback;
         let coalesce = selecting && self.playback().should_coalesce_photo_open(path);
