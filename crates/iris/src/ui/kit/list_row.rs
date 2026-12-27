@@ -51,6 +51,7 @@ pub(in crate::ui) fn kind_glyph(kind: Kind) -> Icon {
         Kind::Video => Icon::Video,
         Kind::Photo => Icon::Photo,
         Kind::Audio => Icon::Music,
+        Kind::Document => Icon::FilePath,
     }
 }
 
