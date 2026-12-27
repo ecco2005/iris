@@ -481,6 +481,7 @@ fn render_empty_recent_row(
                 Some(Kind::Video) => Icon::Video,
                 Some(Kind::Photo) => Icon::Photo,
                 Some(Kind::Audio) => Icon::Music,
+                Some(Kind::Document) => Icon::FilePath,
                 None => Icon::Folder,
             };
             (g, None::<SharedString>, false)
@@ -490,6 +491,7 @@ fn render_empty_recent_row(
                 Some(Kind::Video) => Icon::Video,
                 Some(Kind::Photo) => Icon::Photo,
                 Some(Kind::Audio) => Icon::Music,
+                Some(Kind::Document) => Icon::FilePath,
                 None => Icon::Folder,
             };
             let ext = if archive
