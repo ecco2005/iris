@@ -716,6 +716,24 @@ impl CatalogController {
             && (self.queue.select_prepared(uri) || self.is_queue_active(Some(uri)))
     }
 
+    /// A WPS document is never admitted by MPV, so explicitly commit its queue
+    /// cursor once WPS has accepted it. A document already present in PlayQueue
+    /// takes queue precedence over a matching selected catalog row.
+    pub(crate) fn select_external_queue_item(&mut self, uri: &MediaUri) -> bool {
+        if self.queue_return.is_some() {
+            return self.is_queue_active(Some(uri));
+        }
+        if !self.queue.contains(uri) {
+            return false;
+        }
+        self.queue.prepare_selection(Some(uri));
+        let selected = self.queue.select_prepared(uri);
+        if selected {
+            self.selected_source = None;
+        }
+        selected
+    }
+
     fn queue_replay_matches(&self, uri: &MediaUri, target: QueueReplay) -> bool {
         self.queue.revision() == target.revision
             && self
