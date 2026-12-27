@@ -1875,6 +1875,7 @@ fn render_selected_queue_preview(
         match (&item.uri, item.kind) {
             (MediaUri::HttpUrl(_), _) => loc.pick("网络流媒体", "Network stream"),
             (_, Kind::Audio) => loc.pick("音频项目", "Audio track"),
+            (_, Kind::Document) => loc.pick("WPS 文档", "WPS document"),
             _ => loc.pick("暂无首帧预览", "No preview available"),
         }
     };
