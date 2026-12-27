@@ -679,6 +679,7 @@ impl CatalogController {
                         Kind::Video => videos += 1,
                         Kind::Audio => audio += 1,
                         Kind::Photo => photos += 1,
+                        Kind::Document => {}
                     }
                     out.push(CatalogItem::from_local_entry(entry));
                 }
@@ -693,6 +694,7 @@ impl CatalogController {
                             Kind::Video => videos += 1,
                             Kind::Audio => audio += 1,
                             Kind::Photo => photos += 1,
+                            Kind::Document => {}
                         }
                         out.push(CatalogItem::from_archive_entry(dir.archive_path(), entry));
                     }
@@ -708,7 +710,7 @@ impl CatalogController {
                         Some(Kind::Video) => videos += 1,
                         Some(Kind::Audio) => audio += 1,
                         Some(Kind::Photo) => photos += 1,
-                        None => {}
+                        Some(Kind::Document) | None => {}
                     }
                     item
                 })
