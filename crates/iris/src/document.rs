@@ -145,9 +145,15 @@ pub(crate) fn render_pdf_page(
     let executable = std::env::current_exe()
         .map_err(|error| format!("无法定位 Iris 程序目录：{error}"))?;
     let directory = executable.parent().unwrap_or_else(|| Path::new("."));
-    let library = Pdfium::pdfium_platform_library_name_at_path(directory);
+    // CI and development builds may keep the verified PDFium DLL outside the
+    // executable directory. Installed packages ship it beside iris.exe, so
+    // retain that location as the fallback for normal end-user launches.
+    let library = std::env::var_os("IRIS_PDFIUM_DLL")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| Pdfium::pdfium_platform_library_name_at_path(directory));
     let bindings = Pdfium::bind_to_library(&library)
-        .map_err(|error| format!("无法加载内置 PDFium 引擎（{}）：{error:?}", library.display()))?;
+        .map_err(|error| format!("无法加载 PDFium 引擎（{}）：{error:?}", library.display()))?;
     let pdfium = Pdfium::new(bindings);
     let document = pdfium
         .load_pdf_from_file(path, None)
