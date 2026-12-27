@@ -37,14 +37,6 @@ impl DocumentState {
         self.path.is_some()
     }
 
-    pub(crate) fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
-    }
-
-    pub(crate) fn generation(&self) -> u64 {
-        self.generation
-    }
-
     pub(crate) fn label(&self) -> Option<String> {
         self.path
             .as_deref()
@@ -327,9 +319,10 @@ mod tests {
 
     #[test]
     fn document_extensions_include_pdf_and_both_presentation_formats() {
-        assert!(is_pdf_path(Path::new("file.PDF")) || !cfg!(target_os = "windows"));
-        assert!(is_presentation_path(Path::new("file.PPT")));
-        assert!(is_presentation_path(Path::new("file.PPTX")));
-        assert!(is_document_path(Path::new("file.PDF")) || !cfg!(target_os = "windows"));
+        let windows = cfg!(target_os = "windows");
+        assert_eq!(is_pdf_path(Path::new("file.PDF")), windows);
+        assert_eq!(is_presentation_path(Path::new("file.PPT")), windows);
+        assert_eq!(is_presentation_path(Path::new("file.PPTX")), windows);
+        assert_eq!(is_document_path(Path::new("file.PDF")), windows);
     }
 }
