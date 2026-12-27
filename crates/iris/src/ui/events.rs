@@ -678,7 +678,7 @@ impl WindowShell {
 
     pub(crate) fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         if crate::document::is_document_path(path) {
-            self.open_document_path(path, cx);
+            self.open_document_path_with_replay(path, None, cx);
         } else {
             self.close_current_wps_document_detached(cx);
             self.start_local_open(path, LocalOpenIntent::Select, None, cx);
@@ -834,6 +834,15 @@ impl WindowShell {
     }
 
     pub(in crate::ui) fn open_document_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.open_document_path_with_replay(path, None, cx);
+    }
+
+    pub(in crate::ui) fn open_document_path_with_replay(
+        &mut self,
+        path: &Path,
+        replay: Option<iris_app::QueueReplay>,
+        cx: &mut Context<Self>,
+    ) {
         if !path.is_file() {
             self.show_toast("文档文件不存在或不可访问", cx);
             return;
@@ -856,7 +865,7 @@ impl WindowShell {
         let previous = self.document.clear();
         let path = path.to_owned();
         let uri = MediaUri::Local(path.clone());
-        self.app.begin_external_document_open(uri.clone());
+        self.app.begin_external_document_open(uri.clone(), replay);
         let generation = self.document.start(path.clone());
         self.notify_ui(cx);
 
