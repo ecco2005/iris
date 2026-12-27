@@ -47,23 +47,38 @@ pub enum MediaOpenCommit {
 impl<S: SessionPort> AppModel<S> {
     /// Commits a WPS document as the active URI while the native MPV session is idle.
     /// Queue order, shuffle, repeat, persistence, and row highlighting remain owned by PlayQueue.
-    pub fn begin_external_document_open(&mut self, uri: MediaUri) {
+    pub fn begin_external_document_open(
+        &mut self,
+        uri: MediaUri,
+        replay: Option<crate::QueueReplay>,
+    ) {
         let queue_revision = self.catalog.queue().revision();
-        let queued = if self.catalog.queue().contains(&uri) {
-            self.catalog.select_external_queue_item(&uri)
-        } else {
-            self.catalog.prepare_native_queue_item(Some(&uri));
-            self.catalog.reserve_native_queue_item(&uri)
-        };
-        if queued {
+        if let Some(replay) = replay {
             self.catalog.confirm_stream_item(
                 &self.plugins,
                 crate::plugins::ConfirmedStreamItem::Queue {
                     uri: uri.clone(),
-                    replay: None,
+                    replay: Some(replay),
                     entry: None,
                 },
             );
+        } else {
+            let queued = if self.catalog.queue().contains(&uri) {
+                self.catalog.select_external_queue_item(&uri)
+            } else {
+                self.catalog.prepare_native_queue_item(Some(&uri));
+                self.catalog.reserve_native_queue_item(&uri)
+            };
+            if queued {
+                self.catalog.confirm_stream_item(
+                    &self.plugins,
+                    crate::plugins::ConfirmedStreamItem::Queue {
+                        uri: uri.clone(),
+                        replay: None,
+                        entry: None,
+                    },
+                );
+            }
         }
         if self.catalog.queue().revision() != queue_revision {
             self.save_queue_if_allowed();
