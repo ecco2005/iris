@@ -13,15 +13,21 @@ pub fn snapshot_from_input(
     favorite: bool,
     media: Id,
 ) -> PlaybackSnapshot {
-    let kind = input.kind.map(|k| match k {
-        Kind::Video => iris_api::MediaKind::Video,
-        Kind::Photo => iris_api::MediaKind::Photo,
-        Kind::Audio => iris_api::MediaKind::Audio,
+    let kind = input.kind.and_then(|k| match k {
+        Kind::Video => Some(iris_api::MediaKind::Video),
+        Kind::Photo => Some(iris_api::MediaKind::Photo),
+        Kind::Audio => Some(iris_api::MediaKind::Audio),
+        // WPS documents are external queue items, not MPV media exposed to plugins.
+        Kind::Document => None,
     });
     let identity = input
         .media_uri
         .as_ref()
-        .filter(|uri| !input.private_identity && uri.may_share_identity());
+        .filter(|uri| {
+            input.kind != Some(Kind::Document)
+                && !input.private_identity
+                && uri.may_share_identity()
+        });
     let (uri, title) = if let Some(uri) = identity {
         (
             Some(uri.to_uri_string()),
@@ -175,6 +181,20 @@ mod tests {
         assert_eq!(http_snap.uri, None);
         assert_eq!(http_snap.title, None);
         assert_eq!(http_snap.chapter, None);
+
+        // WPS document queue items are not represented as MPV media in the plugin API.
+        let document = PlaybackSnapshotInput {
+            kind: Some(Kind::Document),
+            media_uri: Some(MediaUri::Local(std::path::PathBuf::from("slides.pptx"))),
+            local_file_name: Some("slides.pptx".into()),
+            current_title: Some("slides.pptx".into()),
+            ..Default::default()
+        };
+        let document_snap = snapshot_from_input(&document, false, Id(10));
+        assert_eq!(document_snap.media, None);
+        assert_eq!(document_snap.kind, None);
+        assert_eq!(document_snap.uri, None);
+        assert_eq!(document_snap.title, None);
 
         // Idle player (`kind: None`) clears media Id as well.
         let idle = snapshot_from_input(&PlaybackSnapshotInput::default(), false, Id(9));
