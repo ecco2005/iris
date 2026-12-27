@@ -128,6 +128,75 @@ pub(crate) fn play_with_wps_until_closed(_path: &Path) -> Result<(), String> {
     Err("当前平台不支持 WPS 文档播放".into())
 }
 
+/// Closes only the WPS window/document matching `path`. Used when the user
+/// manually skips away from an external document before its own close event.
+#[cfg(target_os = "windows")]
+pub(crate) fn close_wps_document(path: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+$path = [Environment]::GetEnvironmentVariable('IRIS_WPS_DOCUMENT')
+if ([string]::IsNullOrWhiteSpace($path)) { exit 0 }
+$extension = [IO.Path]::GetExtension($path)
+if ($extension -ieq '.ppt' -or $extension -ieq '.pptx') {
+    $app = $null
+    try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject('KWPP.Application') }
+    catch {
+        try { $app = [Runtime.InteropServices.Marshal]::GetActiveObject('WPP.Application') }
+        catch { exit 0 }
+    }
+    foreach ($presentation in @($app.Presentations)) {
+        try {
+            if ([IO.Path]::GetFullPath($presentation.FullName) -ieq [IO.Path]::GetFullPath($path)) {
+                $presentation.Close()
+            }
+        } catch { }
+    }
+    exit 0
+}
+$base = [IO.Path]::GetFileName($path)
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class IrisWpsWindowCloser {
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+}
+'@
+Get-Process -ErrorAction SilentlyContinue | ForEach-Object {
+    try {
+        $_.Refresh()
+        if ($_.MainWindowHandle -ne 0 -and
+            $_.MainWindowTitle.IndexOf($base, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            [void][IrisWpsWindowCloser]::PostMessage($_.MainWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        }
+    } catch { }
+}
+"#;
+
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoLogo", "-NoProfile", "-NonInteractive", "-STA",
+            "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT,
+        ])
+        .env("IRIS_WPS_DOCUMENT", path)
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|error| format!("无法关闭 WPS 文档窗口：{error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn close_wps_document(_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg(target_os = "windows")]
 const PDF_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
