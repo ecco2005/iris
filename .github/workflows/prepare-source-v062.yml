@@ -126,30 +126,6 @@ jobs:
           if (-not (Test-Path -LiteralPath $mediaBin -PathType Container)) { throw 'Verified media SDK runtime directory is missing.' }
           if (-not (Get-ChildItem -LiteralPath $mediaBin -Filter '*.dll' -File | Select-Object -First 1)) { throw 'Verified media SDK runtime directory contains no DLLs.' }
           $mediaBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Download and verify PDFium x64 runtime
-        shell: pwsh
-        run: |
-          $archive = Join-Path $env:RUNNER_TEMP 'pdfium-win-x64.tgz'
-          $url = 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8179/pdfium-win-x64.tgz'
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          $expected = '836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6'
-          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) { throw "PDFium archive checksum mismatch: $actual" }
-          $destination = Join-Path $env:RUNNER_TEMP 'pdfium'
-          New-Item -ItemType Directory -Force -Path $destination | Out-Null
-          & "$env:SystemRoot\System32\tar.exe" -C $destination -xzf $archive
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $dll = Get-ChildItem -Path $destination -Filter 'pdfium.dll' -File -Recurse | Select-Object -First 1
-          if ($null -eq $dll) { throw 'Verified PDFium archive did not contain pdfium.dll.' }
-          $bytes = [IO.File]::ReadAllBytes($dll.FullName)
-          if ($bytes.Length -lt 512 -or $bytes[0] -ne 0x4d -or $bytes[1] -ne 0x5a) { throw 'PDFium DLL is not a valid PE image.' }
-          $pe = [BitConverter]::ToInt32($bytes, 0x3c)
-          if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw 'PDFium DLL is not Windows x64.' }
-          "IRIS_PDFIUM_DLL=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          # The test executable is launched from Cargo's target directory, not the
-          # final package directory. Make the checksum-verified DLL discoverable
-          # to the Windows loader for workspace tests and the app's runtime probe.
-          $dll.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Apply native document-player patch when needed
         shell: pwsh
         run: |
@@ -174,32 +150,6 @@ jobs:
             $text = $text.Replace($old, $new)
             [IO.File]::WriteAllText((Resolve-Path $path), $text, [Text.UTF8Encoding]::new($false))
           }
-
-          # pdfium-render 0.9.8 uses i32 PdfPageIndex and i32 page counts.
-          $path = 'crates/iris/src/document.rs'
-          $file = Resolve-Path $path
-          $text = [IO.File]::ReadAllText($file)
-          $pairs = @(
-            @('if page_index > u16::MAX as usize {', 'if page_index > i32::MAX as usize {'),
-            @('let page_count = document.pages().len();', 'let page_count_raw = document.pages().len();'),
-            @('if page_count == 0 {', 'if page_count_raw <= 0 {'),
-            @('.get(page_index as u16)', '.get(page_index as i32)')
-          )
-          foreach ($pair in $pairs) {
-            if ($text.Contains($pair[0])) {
-              $text = $text.Replace($pair[0], $pair[1])
-            } elseif (-not $text.Contains($pair[1])) {
-              throw "Could not apply PDFium API compatibility edit: $($pair[0])"
-            }
-          }
-          $old = '        return Err("PDF 文件没有页面".into());' + "`n" + '    }' + "`n" + '    let page = document'
-          $new = '        return Err("PDF 文件没有页面".into());' + "`n" + '    }' + "`n" + '    let page_count = usize::try_from(page_count_raw).map_err(|_| "PDF 页面数量无效")?;' + "`n" + '    let page = document'
-          if ($text.Contains($old)) {
-            $text = $text.Replace($old, $new)
-          } elseif (-not $text.Contains('let page_count = usize::try_from(page_count_raw)')) {
-            throw 'Could not convert PDFium page count into usize.'
-          }
-          [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
 
           # Avoid ambiguous conversions to SharedString in generic toast calls.
           $path = 'crates/iris/src/ui/events.rs'
@@ -297,6 +247,5 @@ jobs:
             ${{ runner.temp }}/iris-dist/
             ${{ runner.temp }}/media-sdk/
             ${{ runner.temp }}/media-sdk.tar.gz
-            ${{ runner.temp }}/pdfium/
           if-no-files-found: ignore
           retention-days: 7
