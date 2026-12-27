@@ -48,9 +48,14 @@ impl<S: SessionPort> AppModel<S> {
     /// Commits a WPS document as the active URI while the native MPV session is idle.
     /// Queue order, shuffle, repeat, persistence, and row highlighting remain owned by PlayQueue.
     pub fn begin_external_document_open(&mut self, uri: MediaUri) {
-        self.catalog.prepare_native_queue_item(Some(&uri));
         let queue_revision = self.catalog.queue().revision();
-        if self.catalog.reserve_native_queue_item(&uri) {
+        let queued = if self.catalog.queue().contains(&uri) {
+            self.catalog.select_external_queue_item(&uri)
+        } else {
+            self.catalog.prepare_native_queue_item(Some(&uri));
+            self.catalog.reserve_native_queue_item(&uri)
+        };
+        if queued {
             self.catalog.confirm_stream_item(
                 &self.plugins,
                 crate::plugins::ConfirmedStreamItem::Queue {
