@@ -236,7 +236,7 @@ pub const fn should_recover_after_gpu_reset(
         return false;
     }
     match kind {
-        Some(Kind::Photo) => true,
+        Some(Kind::Photo | Kind::Document) => true,
         Some(Kind::Video) if restored_vid && loaded => false,
         _ => true,
     }
@@ -1149,6 +1149,7 @@ impl<S: SessionPort> PlaybackOrchestrator<S> {
                 push_sep(&mut out);
                 out.push_str(crate::i18n::audio_kind_label(self.locale));
             }
+            Kind::Document => {}
         }
         (!out.is_empty()).then_some(out)
     }
