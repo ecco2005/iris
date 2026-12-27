@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui::{
     App, Context, CursorStyle, Div, Entity, InteractiveElement, IntoElement, KeyContext,
     MouseButton, MouseDownEvent, NavigationDirection, ParentElement, Pixels, Point, ScrollEvent,
-    Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    Styled, StyledImage, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use iris_core::geometry::ImageView;
 use iris_core::input::{self, InputContext, PointerCommand, PointerInput};
