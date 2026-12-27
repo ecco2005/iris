@@ -140,17 +140,6 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
 
-          # GPUI 0.3 exposes object_fit through the StyledImage extension trait.
-          $path = 'crates/iris/src/ui/viewport.rs'
-          $text = [IO.File]::ReadAllText((Resolve-Path $path))
-          $old = '    Styled, Window, canvas, div, prelude::FluentBuilder, px,'
-          $new = '    Styled, StyledImage, Window, canvas, div, prelude::FluentBuilder, px,'
-          if (-not $text.Contains($new)) {
-            if (-not $text.Contains($old)) { throw 'Could not locate GPUI image trait imports.' }
-            $text = $text.Replace($old, $new)
-            [IO.File]::WriteAllText((Resolve-Path $path), $text, [Text.UTF8Encoding]::new($false))
-          }
-
           # Avoid ambiguous conversions to SharedString in generic toast calls.
           $path = 'crates/iris/src/ui/events.rs'
           $file = Resolve-Path $path
@@ -159,7 +148,7 @@ jobs:
           $text = $text.Replace('self.show_toast("文档文件不存在或不可访问".into(), cx);', 'self.show_toast("文档文件不存在或不可访问", cx);')
           $text = $text.Replace('this.show_toast("已交给 WPS 演示播放".into(), cx)', 'this.show_toast("已交给 WPS 演示播放", cx)')
           [IO.File]::WriteAllText($file, $text, [Text.UTF8Encoding]::new($false))
-      - name: Resolve PDFium dependencies and commit source lock
+      - name: Resolve Cargo dependencies and commit source lock
         shell: pwsh
         env:
           IRIS_VERIFIED_OFFICIAL_PLUGINS: ${{ runner.temp }}\verified-official-plugins
