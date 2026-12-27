@@ -807,6 +807,7 @@ fn render_recent_history_row(
                 Some(Kind::Video) => Icon::Video,
                 Some(Kind::Photo) => Icon::Photo,
                 Some(Kind::Audio) => Icon::Music,
+                Some(Kind::Document) => Icon::FilePath,
                 None => Icon::Folder,
             };
             (g, k, None::<SharedString>, false)
@@ -817,6 +818,7 @@ fn render_recent_history_row(
                 Some(Kind::Video) => Icon::Video,
                 Some(Kind::Photo) => Icon::Photo,
                 Some(Kind::Audio) => Icon::Music,
+                Some(Kind::Document) => Icon::FilePath,
                 None => Icon::Folder,
             };
             let ext = if archive
