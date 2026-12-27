@@ -312,7 +312,7 @@ mod tests {
         let second = state.start(PathBuf::from("second.pptx"));
         assert_ne!(first, second);
         assert!(!state.finish(first));
-        assert_eq!(state.path(), Some(Path::new("second.pptx")));
+        assert_eq!(state.path.as_deref(), Some(Path::new("second.pptx")));
         assert!(state.finish(second));
         assert!(!state.is_active());
     }
