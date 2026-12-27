@@ -1217,8 +1217,11 @@ mod tests {
             ".".to_string(),
         ];
         let keys = open_with_cleanup_keys(&extras);
-        let canonical_count = iris_core::library::media_extensions().count();
-        // Only `.ogv` is a new valid extension; `.MKV` dedupes against `mkv`, invalid ones are rejected.
+        let canonical_count = iris_core::library::media_extensions()
+            .chain(iris_core::library::document_extensions())
+            .count();
+        // PDF/PPTX are canonical document types; only `.ogv` is new here.
+        // `.MKV` dedupes against `mkv`, and unsafe names are rejected.
         assert_eq!(keys.len(), canonical_count + 1);
         assert!(keys.contains(&(
             r"Software\Classes\.ogv\OpenWithProgids".into(),
