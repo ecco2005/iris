@@ -312,6 +312,9 @@ impl<S: SessionPort> AppModel<S> {
     }
 
     fn navigation_uri(&self) -> Option<MediaUri> {
+        if let Some(uri) = &self.external_document_uri {
+            return Some(uri.clone());
+        }
         let (uri, replay) = if let Some((uri, intent)) = self.playback.pending_local_open() {
             (uri.clone(), intent.replay())
         } else {
@@ -401,6 +404,9 @@ impl<S: SessionPort> AppModel<S> {
 
     /// An admitted URI or pending path alone cannot identify a playing queue row.
     pub(super) fn loaded_media_uri(&self) -> Option<MediaUri> {
+        if let Some(uri) = &self.external_document_uri {
+            return Some(uri.clone());
+        }
         let session = self.playback.session();
         if session.is_loaded() {
             session.current_media_uri()
