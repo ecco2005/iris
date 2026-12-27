@@ -534,8 +534,21 @@ impl WindowShell {
         cx: &mut Context<Self>,
     ) {
         let LaunchPaths { plan, opening } = paths;
+        let contains_document = match &plan.media_action {
+            OpenMediaBatchAction::SinglePath(path) => {
+                crate::document::is_pdf_path(path)
+                    || crate::document::is_presentation_path(path)
+            }
+            OpenMediaBatchAction::MultiQueue(paths) => paths.iter().any(|path| {
+                crate::document::is_pdf_path(path)
+                    || crate::document::is_presentation_path(path)
+            }),
+            OpenMediaBatchAction::None => false,
+        };
         if self.settings().privacy_mode
-            && (plan.package_to_review.is_some() || !plan.subtitles.is_empty())
+            && (plan.package_to_review.is_some()
+                || !plan.subtitles.is_empty()
+                || contains_document)
         {
             platform::clear_os_recent_documents();
         }
@@ -559,21 +572,25 @@ impl WindowShell {
                 }
             },
         }
-        let pending = self.media_load_pending();
-        let subtitles = plan
-            .subtitles
-            .into_iter()
-            .map(|path| PendingSubtitle {
-                path,
-                slot: SubtitleSlot::Primary,
-            })
-            .collect();
-        if self
-            .app
-            .playback_mut()
-            .enqueue_subtitles(subtitles, pending)
-        {
-            self.flush_pending_subtitles(cx);
+        // A document is displayed or delegated to WPS, not loaded into the
+        // media queue. Do not leave subtitle sidecars pending against that open.
+        if !contains_document {
+            let pending = self.media_load_pending();
+            let subtitles = plan
+                .subtitles
+                .into_iter()
+                .map(|path| PendingSubtitle {
+                    path,
+                    slot: SubtitleSlot::Primary,
+                })
+                .collect();
+            if self
+                .app
+                .playback_mut()
+                .enqueue_subtitles(subtitles, pending)
+            {
+                self.flush_pending_subtitles(cx);
+            }
         }
     }
 
