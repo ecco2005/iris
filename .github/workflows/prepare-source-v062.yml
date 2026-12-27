@@ -225,11 +225,14 @@ jobs:
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add -A
-            if (-not (git diff --cached --quiet)) {
+            git diff --cached --quiet
+            $diffExitCode = $LASTEXITCODE
+            if ($diffExitCode -gt 1) { throw "git diff --cached --quiet failed with exit code $diffExitCode" }
+            if ($diffExitCode -eq 1) {
               git commit -m 'feat: add native PDFium and WPS document playback'
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               git push origin "HEAD:$env:GITHUB_REF_NAME"
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
           }
       - name: Format and check project invariants
