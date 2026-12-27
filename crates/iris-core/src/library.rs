@@ -1113,7 +1113,7 @@ mod tests {
 
     #[test]
     fn document_extensions_are_unique_and_classified_separately_from_stream_media() {
-        let extensions: Vec<&str> = document_extensions().collect();
+        let extensions: Vec<&str> = super::document_extensions().collect();
         assert_eq!(extensions, vec!["pdf", "ppt", "pptx"]);
         for ext in extensions {
             assert_eq!(kind_of(Path::new(&format!("sample.{ext}"))), Some(Kind::Document));
