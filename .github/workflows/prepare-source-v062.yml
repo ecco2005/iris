@@ -118,6 +118,13 @@ jobs:
           $version = python -B -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version'])"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          # iris-mpv links to the shared libmpv import library. Windows still
+          # needs the corresponding runtime DLLs on PATH when test executables
+          # are launched from Cargo's target directory.
+          $mediaBin = Join-Path $env:RUNNER_TEMP 'media-sdk\prefix\bin'
+          if (-not (Test-Path -LiteralPath $mediaBin -PathType Container)) { throw 'Verified media SDK runtime directory is missing.' }
+          if (-not (Get-ChildItem -LiteralPath $mediaBin -Filter '*.dll' -File | Select-Object -First 1)) { throw 'Verified media SDK runtime directory contains no DLLs.' }
+          $mediaBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Download and verify PDFium x64 runtime
         shell: pwsh
         run: |
