@@ -2003,7 +2003,7 @@ impl WindowShell {
                 })
                 .detach();
             }
-            Kind::Audio => {}
+            Kind::Audio | Kind::Document => {}
         }
     }
 
