@@ -130,9 +130,9 @@ jobs:
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'pdfium-win-x64.tgz'
-          $url = 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8230/pdfium-win-x64.tgz'
+          $url = 'https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8179/pdfium-win-x64.tgz'
           Invoke-WebRequest -Uri $url -OutFile $archive
-          $expected = '87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa'
+          $expected = '836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6'
           $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
           if ($actual -ne $expected) { throw "PDFium archive checksum mismatch: $actual" }
           $destination = Join-Path $env:RUNNER_TEMP 'pdfium'
