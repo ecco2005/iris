@@ -238,6 +238,9 @@ impl WindowShell {
         fallback_title: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if !matches!(uri, MediaUri::Local(path) if crate::document::is_document_path(path)) {
+            self.close_current_wps_document_detached(cx);
+        }
         match uri {
             MediaUri::Local(path) => self.open_path(path, cx),
             MediaUri::Archive { archive, entry } => self.open_archive_entry(archive, entry, cx),
@@ -262,6 +265,9 @@ impl WindowShell {
     }
 
     pub(super) fn open_catalog_item(&mut self, item: CatalogItem, cx: &mut Context<Self>) {
+        if !matches!(&item.uri, MediaUri::Local(path) if crate::document::is_document_path(path)) {
+            self.close_current_wps_document_detached(cx);
+        }
         if !item.is_folder() && !matches!(item.uri, MediaUri::Plugin { .. }) {
             self.app.select_playlist_source(item.uri.clone());
         }
