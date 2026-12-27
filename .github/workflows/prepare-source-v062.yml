@@ -138,6 +138,10 @@ jobs:
           $pe = [BitConverter]::ToInt32($bytes, 0x3c)
           if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw 'PDFium DLL is not Windows x64.' }
           "IRIS_PDFIUM_DLL=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # The test executable is launched from Cargo's target directory, not the
+          # final package directory. Make the checksum-verified DLL discoverable
+          # to the Windows loader for workspace tests and the app's runtime probe.
+          $dll.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Apply native document-player patch when needed
         shell: pwsh
         run: |
