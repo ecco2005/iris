@@ -1112,7 +1112,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn document_extensions_are_unique_and_classified_separately_from_stream_media() {
         let extensions: Vec<&str> = document_extensions().collect();
         assert_eq!(extensions, vec!["pdf", "ppt", "pptx"]);
@@ -1132,6 +1131,7 @@ mod tests {
         }
     }
 
+    #[test]
     fn media_extensions_are_unique_canonical_and_classified() {
         let exts: Vec<&str> = media_extensions().collect();
         assert_eq!(
