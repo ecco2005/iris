@@ -1114,9 +1114,8 @@ pub(in crate::ui) fn render_viewport(
     let subtitle_drop_primary_label = m
         .ui_locale()
         .pick("松开以打开主字幕", "Drop to open primary subtitle");
-    let document_active = m.document.has_pdf();
-    let document_image = m.document.pdf.as_ref().and_then(|pdf| pdf.image.clone());
-    let document_label = m.document.page_label();
+    let document_active = m.document.is_active();
+    let document_label = m.document.label();
     let kind = session.kind();
     let fullscreen = m.is_fullscreen();
     let overlay_dock_kind = m.overlay_dock_kind();
@@ -1287,20 +1286,6 @@ pub(in crate::ui) fn render_viewport(
         })
         .when(show_empty, |d| {
             d.child(super::viewport_cards::render_empty_state(model, t, cx))
-        })
-        .when_some(document_image, |d, image| {
-            d.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(gpui::img(image).size_full().object_fit(gpui::ObjectFit::Contain)),
-            )
         })
         .when_some(document_label, |d, label| {
             d.child(
