@@ -1113,6 +1113,11 @@ impl<S: SessionPort> AppModel<S> {
     ///    preserving queue auto-advance even under default standalone `OnEof::Pause`.
     /// 3. Outside `PlayQueue`, uses `settings.on_eof` directly.
     pub fn effective_playback_mode(&self) -> OnEof {
+        // WPS documents have no MPV Session load state. Their queue item, rather
+        // than the idle Session's standalone loop preference, owns EOF behavior.
+        if self.external_document_uri.is_some() && self.is_queue_active_for_current() {
+            return self.queue_non_loop_mode();
+        }
         let session = self.playback.session();
         let st = session.state();
         if st.loop_file
