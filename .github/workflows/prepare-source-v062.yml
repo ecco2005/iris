@@ -129,16 +129,10 @@ jobs:
       - name: Apply native document-player patch when needed
         shell: pwsh
         run: |
-          if (Test-Path 'crates/iris/src/document.rs') {
-            Write-Host 'Native document-player source is already committed.'
-          } else {
-            python -B -c "import base64,lzma,os,pathlib; b=pathlib.Path('iris-document-native-v0.0.62.patch.xz.b64').read_text(encoding='ascii'); pathlib.Path(os.environ['RUNNER_TEMP'], 'iris-document.patch').write_bytes(lzma.decompress(base64.b64decode(b)))"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            git apply --check "$env:RUNNER_TEMP\iris-document.patch"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            git apply "$env:RUNNER_TEMP\iris-document.patch"
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'crates/iris/src/document.rs')) {
+            throw 'Committed WPS document-player source is missing.'
           }
+          Write-Host 'Using committed WPS document-player source.'
 
           # Avoid ambiguous conversions to SharedString in generic toast calls.
           $path = 'crates/iris/src/ui/events.rs'
