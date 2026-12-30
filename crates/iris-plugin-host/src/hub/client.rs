@@ -1135,13 +1135,9 @@ fn is_wake_event(event: &HostEvent<serde_json::Value>) -> bool {
             | HostEvent::SelectionGranted { .. }
             | HostEvent::WorkbenchRegionRequest { .. }
             | HostEvent::SubtitleTranslateRequest { .. }
-            // Opening the Browse sidebar can reveal a cached source page without
-            // issuing SourceBrowse. Wake subscribed plugins so they can refresh it.
-            | HostEvent::WorkspaceChanged {
-                sidebar_open: true,
-                sidebar_mode: iris_api::v2::SidebarTab::Browse,
-                ..
-            }
+            // Workspace changes are opt-in broadcasts. Wake subscribers for both
+            // close and open transitions so they can track visibility while in Standby.
+            | HostEvent::WorkspaceChanged { .. }
     )
 }
 
@@ -1172,7 +1168,7 @@ mod tests {
         }
     }
     #[test]
-    fn workspace_changed_wakes_plugins_only_when_browse_sidebar_is_visible() {
+    fn subscribed_workspace_changed_events_wake_plugins_including_sidebar_close() {
         use iris_api::v2::{HostEvent, SidebarTab};
 
         let event = |sidebar_open, sidebar_mode| HostEvent::WorkspaceChanged {
@@ -1186,8 +1182,8 @@ mod tests {
         };
 
         assert!(is_wake_event(&event(true, SidebarTab::Browse)));
-        assert!(!is_wake_event(&event(false, SidebarTab::Browse)));
-        assert!(!is_wake_event(&event(true, SidebarTab::Playlist)));
+        assert!(is_wake_event(&event(false, SidebarTab::Browse)));
+        assert!(is_wake_event(&event(true, SidebarTab::Playlist)));
     }
 
 }
