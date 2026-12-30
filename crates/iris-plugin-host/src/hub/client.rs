@@ -1135,12 +1135,19 @@ fn is_wake_event(event: &HostEvent<serde_json::Value>) -> bool {
             | HostEvent::SelectionGranted { .. }
             | HostEvent::WorkbenchRegionRequest { .. }
             | HostEvent::SubtitleTranslateRequest { .. }
+            // Opening the Browse sidebar can reveal a cached source page without
+            // issuing SourceBrowse. Wake subscribed plugins so they can refresh it.
+            | HostEvent::WorkspaceChanged {
+                sidebar_open: true,
+                sidebar_mode: iris_api::v2::SidebarTab::Browse,
+                ..
+            }
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Client, Command, ErrorCode, Notice};
+    use super::{Client, Command, ErrorCode, Notice, is_wake_event};
 
     impl Client {
         pub(crate) fn poll(&self) -> Vec<Notice> {
@@ -1164,4 +1171,23 @@ mod tests {
             self.queue(Command::Reload { disabled: None })
         }
     }
+    #[test]
+    fn workspace_changed_wakes_plugins_only_when_browse_sidebar_is_visible() {
+        use iris_api::v2::{HostEvent, SidebarTab};
+
+        let event = |sidebar_open, sidebar_mode| HostEvent::WorkspaceChanged {
+            locale: "zh-CN".into(),
+            theme_mode: "dark".into(),
+            active_theme_id: "graphite".into(),
+            fullscreen: false,
+            always_on_top: false,
+            sidebar_open,
+            sidebar_mode,
+        };
+
+        assert!(is_wake_event(&event(true, SidebarTab::Browse)));
+        assert!(!is_wake_event(&event(false, SidebarTab::Browse)));
+        assert!(!is_wake_event(&event(true, SidebarTab::Playlist)));
+    }
+
 }
