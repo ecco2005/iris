@@ -1135,12 +1135,15 @@ fn is_wake_event(event: &HostEvent<serde_json::Value>) -> bool {
             | HostEvent::SelectionGranted { .. }
             | HostEvent::WorkbenchRegionRequest { .. }
             | HostEvent::SubtitleTranslateRequest { .. }
+            // Workspace changes are opt-in broadcasts. Wake subscribers for both
+            // close and open transitions so they can track visibility while in Standby.
+            | HostEvent::WorkspaceChanged { .. }
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Client, Command, ErrorCode, Notice};
+    use super::{Client, Command, ErrorCode, Notice, is_wake_event};
 
     impl Client {
         pub(crate) fn poll(&self) -> Vec<Notice> {
@@ -1164,4 +1167,23 @@ mod tests {
             self.queue(Command::Reload { disabled: None })
         }
     }
+    #[test]
+    fn subscribed_workspace_changed_events_wake_plugins_including_sidebar_close() {
+        use iris_api::v2::{HostEvent, SidebarTab};
+
+        let event = |sidebar_open, sidebar_mode| HostEvent::WorkspaceChanged {
+            locale: "zh-CN".into(),
+            theme_mode: "dark".into(),
+            active_theme_id: "graphite".into(),
+            fullscreen: false,
+            always_on_top: false,
+            sidebar_open,
+            sidebar_mode,
+        };
+
+        assert!(is_wake_event(&event(true, SidebarTab::Browse)));
+        assert!(is_wake_event(&event(false, SidebarTab::Browse)));
+        assert!(is_wake_event(&event(true, SidebarTab::Playlist)));
+    }
+
 }
