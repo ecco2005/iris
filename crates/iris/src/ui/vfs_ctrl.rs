@@ -2,7 +2,7 @@
 //! `MediaSource` plugins, bookmarks, direct HTTP(S) streams, remote photo header
 //! probing, and `step` navigation to [`iris_app::AppModel`].
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use iris_api::SourceManageAction;
@@ -328,10 +328,42 @@ impl WindowShell {
         let next_key = page.as_ref().map(|next_page| {
             self.auto_load_more_key(plugin_id, source_id, folder_id.clone(), next_page.clone())
         });
+
+        // Save the visible directory position before navigating into a nested plugin folder.
+        // A comment page is represented as a child folder by plugins such as Pipi Gaoxiao.
+        let previous_folder = match self.catalog().active_source() {
+            ActiveSource::Plugin(view)
+                if view.plugin_id == plugin_id && view.source_id == source_id =>
+            {
+                Some(view.folder_id.clone())
+            }
+            _ => None,
+        };
+        if is_new_view
+            && let Some(previous_folder) = previous_folder
+            && previous_folder != folder_id
+        {
+            let offset = self.catalog_ui.dir_scroll.0.borrow().base_handle.offset();
+            let key = (plugin_id.to_owned(), source_id.to_owned(), previous_folder);
+            if !self.catalog_ui.plugin_folder_scroll.contains_key(&key)
+                && self.catalog_ui.plugin_folder_scroll.len() >= 32
+                && let Some(oldest) = self.catalog_ui.plugin_folder_scroll.keys().next().cloned()
+            {
+                self.catalog_ui.plugin_folder_scroll.remove(&oldest);
+            }
+            self.catalog_ui
+                .plugin_folder_scroll
+                .insert(key, (offset, self.catalog_ui.dir_focus_index));
+        }
+        let restore_key = (plugin_id.to_owned(), source_id.to_owned(), folder_id.clone());
+        let restore = is_new_view
+            .then(|| self.catalog_ui.plugin_folder_scroll.remove(&restore_key))
+            .flatten();
+
         let (_, out) = self.app.browse_plugin_source(
             plugin_id,
             source_id,
-            folder_id,
+            folder_id.clone(),
             page,
             query,
             Instant::now(),
@@ -339,11 +371,94 @@ impl WindowShell {
         if is_new_view {
             self.catalog_ui.dir_focus_index = None;
             self.catalog_ui.source_tab_dropdown_open = false;
+            self.catalog_ui.pending_plugin_scroll_restore = restore.map(|(offset, focus)| {
+                (plugin_id.to_owned(), source_id.to_owned(), folder_id, offset, focus)
+            });
             self.reset_directory_scroll();
             self.refresh_gallery(cx);
         }
         self.catalog_ui.auto_load_more_key = next_key;
         self.apply_plugin_outcome(out, None, cx);
+        if self.catalog_ui.pending_plugin_scroll_restore.is_some() {
+            self.schedule_plugin_directory_scroll_restore(cx);
+        }
+    }
+
+    /// Wait for the parent directory to finish loading and laying out before restoring its
+    /// scroll position. A single frame is not reliable for remote comment pages: their parent
+    /// may be restored from cache or arrive after asynchronous page construction.
+    fn schedule_plugin_directory_scroll_restore(&mut self, cx: &mut Context<Self>) {
+        let Some((plugin_id, source_id, folder_id, ..)) =
+            self.catalog_ui.pending_plugin_scroll_restore.as_ref()
+        else {
+            return;
+        };
+        let plugin_id = plugin_id.clone();
+        let source_id = source_id.clone();
+        let folder_id = folder_id.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            for _ in 0..50 {
+                executor.timer(Duration::from_millis(80)).await;
+                let completed = this
+                    .update(cx, |this, cx| {
+                        let same_target = this
+                            .catalog_ui
+                            .pending_plugin_scroll_restore
+                            .as_ref()
+                            .is_some_and(|(pid, sid, fid, ..)| {
+                                pid == &plugin_id && sid == &source_id && fid == &folder_id
+                            });
+                        if !same_target {
+                            return true;
+                        }
+                        if this.restore_plugin_directory_scroll() {
+                            this.notify_ui(cx);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(true);
+                if completed {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Restores a saved plugin directory position after the target page has loaded.
+    /// The position is applied after rows arrive so an empty loading view cannot clamp it to zero.
+    pub(in crate::ui) fn restore_plugin_directory_scroll(&mut self) -> bool {
+        let Some((plugin_id, source_id, folder_id, offset, focus)) =
+            self.catalog_ui.pending_plugin_scroll_restore.clone()
+        else {
+            return false;
+        };
+        let view_ready = matches!(
+            self.catalog().active_source(),
+            ActiveSource::Plugin(view)
+                if view.plugin_id == plugin_id
+                    && view.source_id == source_id
+                    && view.folder_id == folder_id
+                    && !view.loading
+        );
+        if !view_ready {
+            return false;
+        }
+        let row_count = self.catalog().rows().len();
+        self.catalog_ui.dir_focus_index = focus.filter(|index| *index < row_count);
+        if row_count > 0 {
+            self.catalog_ui
+                .dir_scroll
+                .0
+                .borrow_mut()
+                .base_handle
+                .set_offset(offset);
+        }
+        self.catalog_ui.pending_plugin_scroll_restore = None;
+        true
     }
 
     /// Triggers automatic next-page pagination once per `(dir_generation, plugin, source, folder, page)`

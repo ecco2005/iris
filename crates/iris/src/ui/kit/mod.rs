@@ -460,16 +460,32 @@ struct Tip {
     key: Option<SharedString>,
 }
 
+fn tip_label_wraps(label: &str) -> bool {
+    label.chars().count() > 36 || label.contains('\n') || label.contains('\r')
+}
+
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme.unwrap_or_else(|| ThemeTokens::of(cx));
         let fonts = ThemeFonts::of(cx);
+        let wrap_label = tip_label_wraps(&self.label);
+        let label = if wrap_label {
+            div().min_w(px(0.)).flex_1().child(self.label.clone())
+        } else {
+            div().whitespace_nowrap().child(self.label.clone())
+        };
         div().pt(px(SPACE_SM)).px(px(SPACE_SM)).pb(px(28.)).child(
             div()
-                .h(t.control_h_sm)
+                // Wrapped labels need a width-constrained surface; otherwise
+                // the flex row can shrink-wrap the first line while text wraps
+                // beyond the painted background.
+                .when(wrap_label, |d| d.w_full())
+                .min_h(t.control_h_sm)
+                .max_w(px(420.))
                 .px(px(SPACE_SM))
                 .flex()
-                .items_center()
+                .when(wrap_label, |d| d.items_start())
+                .when(!wrap_label, |d| d.items_center())
                 .gap(px(10.))
                 .rounded(t.radius_sm)
                 .bg(t.panel)
@@ -478,8 +494,7 @@ impl Render for Tip {
                 .font_family(fonts.ui)
                 .text_size(t.text_md)
                 .text_color(t.text)
-                .whitespace_nowrap()
-                .child(self.label.clone())
+                .child(label)
                 .when_some(self.key.clone(), |d, key| {
                     d.child(
                         div()
@@ -531,7 +546,15 @@ mod tests {
 
     use super::{
         ellipsis_text, ellipsis_text_lines, normalize_single_line, progressive_gray_title,
+        tip_label_wraps,
     };
+
+    #[test]
+    fn tooltip_long_comment_previews_use_wrapping_layout() {
+        assert!(!tip_label_wraps("评论"));
+        assert!(tip_label_wraps("评论：这是一条包含多行内容的较长评论预览".repeat(3).as_str()));
+        assert!(tip_label_wraps("第一行\n第二行"));
+    }
 
     #[test]
     fn normalize_single_line_flattens_crlf_lf_cr_unicode_breaks_and_borrows_clean_text() {

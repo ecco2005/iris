@@ -67,6 +67,7 @@ mod workbench_ctrl;
 pub(in crate::ui) mod workbench_view;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -121,6 +122,11 @@ impl LiveImageSet for plugin_ui::InlineSvgCache {
     }
 }
 
+type PluginFolderScrollCache =
+    HashMap<(String, String, Option<String>), (Point<Pixels>, Option<usize>)>;
+type PendingPluginScrollRestore =
+    Option<(String, String, Option<String>, Point<Pixels>, Option<usize>)>;
+
 /// Window-local GPUI handles (`ThumbCache`, virtual-list scroll handle, and background
 /// `gpui::Task`s) paired with [`iris_app::CatalogController`].
 #[derive(Default)]
@@ -128,6 +134,11 @@ pub(in crate::ui) struct CatalogUiState {
     pub(in crate::ui) thumbs: ThumbCache,
     pub(in crate::ui) gallery: photo_gallery::Gallery,
     pub(in crate::ui) dir_scroll: UniformListScrollHandle,
+    /// Recent plugin-directory scroll positions, keyed by provider/source/folder.
+    /// Returning from a nested page (for example, a post's comments) restores its parent.
+    pub(in crate::ui) plugin_folder_scroll: PluginFolderScrollCache,
+    /// Scroll restoration waits until the target plugin page has finished loading.
+    pub(in crate::ui) pending_plugin_scroll_restore: PendingPluginScrollRestore,
     pub(in crate::ui) dir_focus_index: Option<usize>,
     pub(in crate::ui) playlist_segment_menu: Option<iris_app::sidebar_pages::PlaylistRowKey>,
     pub(in crate::ui) playlist_jump: Option<iris_app::sidebar_pages::PlaylistRowKey>,

@@ -402,6 +402,11 @@ pub(crate) fn custom_icon_path(name: &str) -> Option<SharedString> {
     if trimmed.is_empty() {
         return None;
     }
+    // Keep this host-provided icon explicitly referenced for source-asset audits;
+    // plugin SourceEntryAction icons are resolved by name at runtime.
+    if trimmed.eq_ignore_ascii_case("message-circle") {
+        return Some(icon_path(Icon::MessageCircle));
+    }
     if let Some(builtin) = Icon::from_name(trimmed) {
         return Some(icon_path(builtin));
     }
@@ -558,6 +563,7 @@ icons! {
     Sliders => "sliders",
     Bookmark => "bookmark",
     Link => "link",
+    MessageCircle => "message-circle",
     Menu => "menu",
 }
 
@@ -633,6 +639,7 @@ mod tests {
             ("sliders", Icon::Sliders),
             ("bookmark", Icon::Bookmark),
             ("link", Icon::Link),
+            ("message-circle", Icon::MessageCircle),
             ("puzzle", Icon::Puzzle),
             ("star", Icon::Star),
             ("star-fill", Icon::StarFill),
